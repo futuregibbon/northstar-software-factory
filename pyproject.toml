@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "northstar-orders"
+version = "0.1.0"
+description = "Local synthetic orders learning project"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi",
+    "pydantic>=2,<3",
+    "uvicorn>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/integration"]

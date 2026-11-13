@@ -1,0 +1,178 @@
+"""HTTP integration tests with synthetic data and isolated SQLite files."""
+
+from datetime import datetime
+import importlib
+import sqlite3
+from uuid import UUID, uuid4
+
+from fastapi.testclient import TestClient
+import pytest
+
+from northstar_orders.database import connect
+from northstar_orders.main import create_app
+
+
+@pytest.fixture
+def database_path(tmp_path):
+    return tmp_path / "synthetic-orders.sqlite3"
+
+
+@pytest.fixture
+def client(database_path):
+    with TestClient(create_app(database_path), raise_server_exceptions=False) as client:
+        yield client
+
+
+@pytest.fixture
+def payload():
+    return {
+        "tenant_id": " synthetic-tenant-001 ",
+        "customer_reference": "synthetic-customer-001",
+        "currency": "GBP",
+        "items": [
+            {"sku": "DEMO-Z", "quantity": 2, "unit_price_minor": 1250},
+            {"sku": "DEMO-A", "quantity": 3, "unit_price_minor": 99},
+            {"sku": "DEMO-FREE", "quantity": 1, "unit_price_minor": 0},
+        ],
+    }
+
+
+def test_round_trip_and_persistence(client, payload, database_path):
+    response = client.post("/orders", json=payload)
+    assert response.status_code == 201
+    order = response.json()
+    assert str(UUID(order["id"])) == order["id"]
+    assert datetime.fromisoformat(order["created_at"]).utcoffset().total_seconds() == 0
+    assert order["total_minor"] == 2797
+    assert order["tenant_id"] == "synthetic-tenant-001"
+    assert order["items"] == payload["items"]
+    assert response.headers["location"] == f'/orders/{order["id"]}'
+    assert client.get(response.headers["location"]).json() == order
+    assert client.get("/orders").json() == {"items": [order], "limit": 20, "offset": 0}
+    with TestClient(create_app(database_path)) as reopened:
+        assert reopened.get(response.headers["location"]).json() == order
+
+
+def test_empty_and_missing(client):
+    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0}
+    response = client.get(f"/orders/{uuid4()}")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Order not found"}
+    assert client.get("/orders/not-a-uuid").status_code == 422
+
+
+def test_pagination_and_untrusted_tenants(client, payload, database_path):
+    orders = []
+    for tenant in ["synthetic-001", "synthetic-002", "synthetic'); DROP TABLE orders; --"]:
+        orders.append(client.post("/orders", json={**payload, "tenant_id": tenant}).json())
+    with connect(database_path) as connection:
+        connection.execute("UPDATE orders SET created_at = ?", ("2026-11-11T10:00:00+00:00",))
+        connection.execute("UPDATE orders SET created_at = ? WHERE id = ?",
+                           ("2026-11-12T10:00:00+00:00", orders[0]["id"]))
+    expected = [orders[0]["id"]] + sorted(order["id"] for order in orders[1:])
+    assert [order["id"] for order in client.get("/orders").json()["items"]] == expected
+    page = client.get("/orders?limit=1&offset=1").json()
+    assert (page["limit"], page["offset"]) == (1, 1)
+    assert [order["id"] for order in page["items"]] == expected[1:2]
+    assert len(client.get("/orders?limit=100").json()["items"]) == 3
+    assert client.get("/orders?offset=100").json()["items"] == []
+    for order in orders:
+        assert client.get(f'/orders/{order["id"]}').json()["tenant_id"] == order["tenant_id"]
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1", "limit=true",
+                                       "offset=1.5", "limit=abc"])
+def test_invalid_pagination(client, query):
+    assert client.get(f"/orders?{query}").status_code == 422
+
+
+@pytest.mark.parametrize("change", [
+    {"tenant_id": None}, {"tenant_id": " "}, {"tenant_id": 123},
+    {"currency": "USD"}, {"items": []}, {"total_minor": 0},
+    {"id": str(uuid4())}, {"created_at": "2026-11-11T10:00:00Z"},
+])
+def test_invalid_order(client, payload, change):
+    assert client.post("/orders", json={**payload, **change}).status_code == 422
+    assert client.get("/orders").json()["items"] == []
+
+
+@pytest.mark.parametrize("field,value", [("quantity", True), ("quantity", "2"),
+    ("quantity", 0), ("unit_price_minor", -1), ("unit_price_minor", 1.5),
+    ("unexpected", 1)])
+def test_invalid_item(client, payload, field, value):
+    payload["items"][0][field] = value
+    assert client.post("/orders", json=payload).status_code == 422
+    assert client.get("/orders").json()["items"] == []
+
+
+def test_missing_fields_duplicates_and_malformed_json(client, payload):
+    for field in payload:
+        assert client.post("/orders", json={k: v for k, v in payload.items() if k != field}).status_code == 422
+    payload["items"].append({**payload["items"][0], "sku": " DEMO-Z "})
+    assert client.post("/orders", json=payload).status_code == 422
+    assert client.post("/orders", content="{", headers={"Content-Type": "application/json"}).status_code == 422
+    assert client.get("/orders").json()["items"] == []
+
+
+def test_failed_insert_rolls_back_and_hides_details(client, payload, database_path):
+    existing = client.post("/orders", json=payload).json()
+    with connect(database_path) as connection:
+        connection.execute("""CREATE TRIGGER synthetic_failure BEFORE INSERT ON order_items
+            WHEN NEW.sku = 'DEMO-A' BEGIN SELECT RAISE(ABORT, 'private SQL failure'); END""")
+    response = client.post("/orders", json=payload)
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error"}
+    assert client.get("/orders").json()["items"] == [existing]
+    with connect(database_path) as connection:
+        assert connection.execute("SELECT count(*) FROM order_items").fetchone()[0] == 3
+
+
+def test_real_database_lock_returns_503(client, payload, database_path):
+    with sqlite3.connect(database_path, isolation_level=None) as locking:
+        locking.execute("BEGIN IMMEDIATE")
+        try:
+            response = client.post("/orders", json=payload)
+        finally:
+            locking.rollback()
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Order storage temporarily unavailable"}
+    assert client.get("/orders").json()["items"] == []
+
+
+def test_extended_locked_code_returns_503(client, monkeypatch):
+    from northstar_orders.repository import OrderRepository
+
+    def locked(self, limit=20, offset=0):
+        error = sqlite3.OperationalError("private path and SQL")
+        error.sqlite_errorcode = sqlite3.SQLITE_LOCKED | (1 << 8)
+        raise error
+
+    monkeypatch.setattr(OrderRepository, "list", locked)
+    response = client.get("/orders")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Order storage temporarily unavailable"}
+
+
+def test_configuration_and_startup_only_initialization(tmp_path, monkeypatch):
+    module = importlib.import_module("northstar_orders.main")
+    monkeypatch.chdir(tmp_path)
+    importlib.reload(module)
+    default_path = tmp_path / "synthetic-orders.sqlite3"
+    assert not default_path.exists()
+    with TestClient(module.app):
+        assert default_path.exists()
+    env_path = tmp_path / "env.sqlite3"
+    monkeypatch.setenv("NORTHSTAR_DATABASE_PATH", str(env_path))
+    configured = module.create_app()
+    assert not env_path.exists()
+    with TestClient(configured):
+        assert env_path.exists()
+    explicit_path = tmp_path / "explicit.sqlite3"
+    with TestClient(module.create_app(explicit_path)):
+        assert explicit_path.exists()
+
+
+def test_unusable_path_fails_startup(tmp_path):
+    with pytest.raises(sqlite3.OperationalError):
+        with TestClient(create_app(tmp_path / "missing" / "orders.sqlite3")):
+            pytest.fail("Startup should fail")
