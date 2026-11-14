@@ -1,0 +1,35 @@
+# Only dependency metadata and application source belong in the build context.
+**
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+
+# Also exclude these if they appear beneath src/.
+**/.git
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.cache
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite-*
+**/*.sqlite3
+**/*.sqlite3-*
+**/.env*
+**/secrets
+**/secrets.*
+**/.aws
+**/.ssh
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/build
+**/dist
+**/*.egg-info
+**/.DS_Store
