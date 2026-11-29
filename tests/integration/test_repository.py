@@ -26,7 +26,7 @@ def repository(database_path):
 
 def request(tenant_id="synthetic-tenant-001"):
     return OrderCreate(
-        tenant_id=tenant_id, customer_reference="synthetic-customer-001", currency="GBP",
+        tenant_id=tenant_id, customer_reference="synthetic-customer-001", currency="GBP", sales_channel="online",
         items=[{"sku": "DEMO-Z", "quantity": 2, "unit_price_minor": 1250},
                {"sku": "DEMO-A", "quantity": 3, "unit_price_minor": 99},
                {"sku": "DEMO-FREE", "quantity": 1, "unit_price_minor": 0}],
@@ -38,8 +38,12 @@ def create(repository, tenant_id="synthetic-tenant-001"):
     return repository.create(order, calculate_total_minor(order.items))
 
 
-def test_create_get_list_and_reopen(repository, database_path):
-    order = create(repository)
+@pytest.mark.parametrize("channel", ["online", "retail", "partner"])
+def test_create_get_list_and_reopen(repository, database_path, channel):
+    payload = request().model_dump()
+    order_request = OrderCreate.model_validate({**payload, "sales_channel": channel})
+    order = repository.create(order_request, calculate_total_minor(order_request.items))
+    assert order.sales_channel == channel
     assert isinstance(order.id, UUID)
     assert order.created_at.utcoffset().total_seconds() == 0
     assert order.total_minor == 2797
@@ -51,9 +55,10 @@ def test_create_get_list_and_reopen(repository, database_path):
     assert reopened.get(order.id) == order
     assert reopened.list().items == [order]
     with connect(database_path) as connection:
-        row = connection.execute("SELECT typeof(total_minor), created_at FROM orders").fetchone()
+        row = connection.execute("SELECT typeof(total_minor), created_at, sales_channel FROM orders").fetchone()
         assert row[0] == "integer"
         assert row[1].endswith("+00:00")
+        assert row[2] == channel
         assert connection.execute("SELECT typeof(unit_price_minor) FROM order_items").fetchone()[0] == "integer"
 
 
@@ -124,7 +129,7 @@ def test_later_item_failure_rolls_back_order_and_earlier_item(repository, databa
     ("tenant_id", None), ("tenant_id", ""), ("tenant_id", "   "),
     ("tenant_id", "t" * 101), ("tenant_id", " synthetic-tenant "),
     ("customer_reference", ""), ("currency", "USD"), ("total_minor", -1),
-    ("total_minor", 1.5),
+    ("total_minor", 1.5), ("sales_channel", None), ("sales_channel", "Online"),
 ])
 def test_order_database_constraints(repository, database_path, field, value):
     order = create(repository)

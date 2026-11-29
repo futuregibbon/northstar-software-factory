@@ -23,11 +23,11 @@ class OrderRepository:
         with connect(self.database_path) as connection:
             connection.execute(
                 """INSERT INTO orders
-                   (id, tenant_id, customer_reference, currency, total_minor, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                   (id, tenant_id, customer_reference, currency, total_minor, created_at, sales_channel)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (str(result.id), result.tenant_id, result.customer_reference,
                  result.currency, result.total_minor,
-                 result.created_at.isoformat(timespec="microseconds")),
+                 result.created_at.isoformat(timespec="microseconds"), result.sales_channel),
             )
             connection.executemany(
                 """INSERT INTO order_items

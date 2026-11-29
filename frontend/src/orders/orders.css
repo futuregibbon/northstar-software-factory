@@ -1,0 +1,66 @@
+.orders-table-scroll {
+  overflow-x: auto;
+}
+
+.orders-table-scroll table {
+  width: 100%;
+  min-width: 40rem;
+  border-collapse: collapse;
+}
+
+caption,
+th,
+td {
+  padding: 0.4rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+thead,
+tbody tr {
+  border-bottom: 1px solid currentColor;
+}
+
+.orders-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+.order-create {
+  max-width: 44rem;
+}
+
+.order-item {
+  margin-block: 0.75rem;
+}
+
+.order-field {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.order-field input,
+.order-field select {
+  box-sizing: border-box;
+  max-width: 24rem;
+  width: 100%;
+}
+
+.order-error {
+  color: #ad2020;
+}
+
+.order-create-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.order-create [role="status"]:not(:empty),
+.order-create [role="alert"]:not(:empty) {
+  margin-block: 0.75rem;
+}

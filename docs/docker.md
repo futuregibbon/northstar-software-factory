@@ -31,6 +31,15 @@ image's writable `/data` ownership. The whole directory is mounted so SQLite
 journal files persist alongside the database. The host's existing SQLite files
 are excluded from the image and are not imported.
 
+For the sales channel schema upgrade, stop the container and other writers
+and take a consistent backup of the SQLite database on the volume. Starting
+the upgraded image applies the migration before the API becomes ready. Keep
+writers paused until the deployment and read smoke test are verified. The
+old image cannot safely read the upgraded schema. If rollback is needed
+before writes resume, restore the pre-upgrade backup and use the old image.
+After writes resume, restoring that backup would discard the newer orders.
+See the [sales channel specification](specs/sales-channel-tracking.md).
+
 Stop and remove the container while keeping the database:
 
 ```sh

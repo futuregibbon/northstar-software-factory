@@ -51,6 +51,7 @@ curl --fail --show-error --include \
     "tenant_id": "synthetic-tenant-001",
     "customer_reference": "synthetic-customer-001",
     "currency": "GBP",
+    "sales_channel": "online",
     "items": [
       {
         "sku": "DEMO-WIDGET",
@@ -62,7 +63,7 @@ curl --fail --show-error --include \
 ```
 
 The response is `201 Created` with a `Location: /orders/{id}` header, a generated
-UUID and UTC timestamp, and `total_minor: 2500` (£25.00). Repeating POST creates
+UUID and UTC timestamp, the stored sales channel, and `total_minor: 2500` (£25.00). Repeating POST creates
 another order; idempotency is not implemented.
 
 List orders:
@@ -89,10 +90,13 @@ curl --fail --show-error \
 | `GET /orders` | Return an `items` array with `limit` and `offset` |
 | `GET /orders/{order_id}` | Retrieve an order by UUID; return `404` if absent |
 
-Requests require `tenant_id`, `customer_reference`, `currency: "GBP"`, and
+Requests require `tenant_id`, `customer_reference`, `currency: "GBP"`, a
+`sales_channel` of `online`, `retail`, or `partner`, and
 1–100 items containing `sku`, `quantity`, and `unit_price_minor`. Strings are
 trimmed; quantities and prices must be integers; duplicate SKUs and unknown
-fields are rejected. IDs, timestamps, and totals are server supplied.
+fields are rejected. IDs, timestamps, and totals are server supplied. Order
+responses always include `sales_channel`. Legacy orders return `unknown`. A
+missing channel or a create request with `unknown` returns HTTP 422.
 
 Money uses integer minor units: `1250` means £12.50. The server calculates
 `total_minor` as the sum of quantity multiplied by unit price.
@@ -114,11 +118,24 @@ with direct parameterized SQL and no ORM or external database service.
 | [models.py](src/northstar_orders/models.py) | Pydantic request and response validation |
 | [domain.py](src/northstar_orders/domain.py) | Pure integer total calculation |
 | [repository.py](src/northstar_orders/repository.py) | SQL and persistence mappings |
-| [database.py](src/northstar_orders/database.py) | Connections and schema initialization |
+| [database.py](src/northstar_orders/database.py) | Connections, schema initialization, and versioned migration |
 
 Orders and line items occupy two tables. Creation is atomic; connections enable
-foreign keys and use a five-second lock timeout. Tables are initialized at
-startup. Initialization does not migrate an existing schema.
+foreign keys and use a five-second lock timeout. Startup creates a fresh
+schema or upgrades the supported unversioned schema in a write transaction.
+The migration adds the sales channel with a storage default of `unknown` for
+historical orders and leaves order and line-item data in place.
+
+Stop legacy services and other SQLite writers before upgrading and take a
+consistent backup. The storage default also applies to any legacy SQL insert
+that omits the field, so an old writer could create new `unknown` orders.
+Upgrade the API and its clients together. Verify startup and reads before
+resuming writes. Restore the verified pre-upgrade backup with the old
+application if cutover fails before writes resume. Once new writes exist,
+prefer a forward fix and preserve a fresh backup before any recovery action.
+The old binary cannot safely read the upgraded schema. See the
+[sales channel specification](docs/specs/sales-channel-tracking.md) for the
+upgrade, compatibility, and rollback details.
 
 ## Automated tests
 

@@ -20,6 +20,7 @@ An order contains one or more line items. All examples, fixtures, and manually e
 | `tenant_id` | `str` | Required synthetic identifier; trimmed, 1–100 characters; untrusted client input |
 | `customer_reference` | `str` | Trimmed, 1–100 characters |
 | `currency` | `Literal["GBP"]` | Required; GBP only initially |
+| `sales_channel` | Request and response `Literal` types | Required. Create accepts `online`, `retail`, or `partner`. Responses also accept legacy `unknown`. |
 | `items` | `list[OrderItem]` | 1–100 items |
 | `total_minor` | `int` | Server calculated |
 | `created_at` | timezone-aware `datetime` | Server generated, UTC |
@@ -53,6 +54,7 @@ Request:
   "tenant_id": "synthetic-tenant-001",
   "customer_reference": "synthetic-customer-001",
   "currency": "GBP",
+  "sales_channel": "online",
   "items": [
     {
       "sku": "DEMO-WIDGET",
@@ -71,6 +73,7 @@ Response: **201 Created**, with `Location: /orders/{id}`.
   "tenant_id": "synthetic-tenant-001",
   "customer_reference": "synthetic-customer-001",
   "currency": "GBP",
+  "sales_channel": "online",
   "items": [
     {
       "sku": "DEMO-WIDGET",
@@ -95,6 +98,7 @@ Response: **200 OK**.
       "tenant_id": "synthetic-tenant-001",
       "customer_reference": "synthetic-customer-001",
       "currency": "GBP",
+      "sales_channel": "online",
       "items": [
         {
           "sku": "DEMO-WIDGET",
@@ -115,7 +119,10 @@ The default limit is 20, with an allowed range of 1–100. Offset must be nonneg
 
 ### GET /orders/{order_id}
 
-Returns **200 OK** with the same order representation as creation.
+Returns **200 OK** with the same order representation as creation. Both GET
+endpoints return `sales_channel: "unknown"` for legacy orders. Missing or
+unsupported create values, including `unknown`, produce 422 with a validation
+entry at `["body", "sales_channel"]`. Older writers must upgrade their payloads.
 
 ### Error responses
 
@@ -168,7 +175,7 @@ An application factory accepts the database path for isolated tests. FastAPI dep
 
 Use two tables:
 
-- `orders`: ID, `tenant_id TEXT NOT NULL` (trimmed length 1–100 enforced with a CHECK constraint), customer reference, currency, total, creation timestamp. The tenant identifier is stored as metadata with no tenant foreign key or access-control semantics.
+- `orders`: ID, `tenant_id TEXT NOT NULL` (trimmed length 1–100 enforced with a CHECK constraint), customer reference, currency, total, creation timestamp, and sales channel. The tenant identifier is stored as metadata with no tenant foreign key or access-control semantics.
 - `order_items`: order ID, line position, SKU, quantity, unit price.
 
 Store UUIDs and UTC timestamps as text, and money as integers. Apply foreign keys and database constraints for essential invariants.
@@ -191,7 +198,13 @@ The trade-off is that we own SQL statements, row-to-model mappings, type convers
 
 Start with a single application process and SQLite’s default journal mode. WAL and additional concurrency tuning can wait for evidence that they are needed.
 
-Introduce explicit migrations when the existing schema first needs changing; `CREATE TABLE IF NOT EXISTS` initializes tables but does not migrate databases.
+Startup selects the schema path under `BEGIN IMMEDIATE`. A fresh database
+gets version 1, and the supported unversioned schema is upgraded with
+`ALTER TABLE … ADD COLUMN`. The schema and version marker commit together.
+Startup rejects mismatched or unsupported schemas. Stop old writers before
+upgrade because omitted SQL values receive the storage default of `unknown`.
+See the [sales channel specification](specs/sales-channel-tracking.md) for
+compatibility, backup, and rollback.
 
 ## 5. Testing strategy
 

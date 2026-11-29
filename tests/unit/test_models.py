@@ -14,11 +14,12 @@ def payload():
         "tenant_id": "synthetic-tenant-001",
         "customer_reference": "synthetic-customer-001",
         "currency": "GBP",
+        "sales_channel": "online",
         "items": [{"sku": "DEMO-WIDGET", "quantity": 2, "unit_price_minor": 1250}],
     }
 
 
-@pytest.mark.parametrize("field", ["tenant_id", "customer_reference", "currency", "items"])
+@pytest.mark.parametrize("field", ["tenant_id", "customer_reference", "currency", "items", "sales_channel"])
 def test_missing_order_fields(payload, field):
     del payload[field]
     with pytest.raises(ValidationError):
@@ -122,7 +123,7 @@ def test_response_and_list(response_payload):
     assert OrderListResponse(items=[]).model_dump() == {"items": [], "limit": 20, "offset": 0}
 
 
-@pytest.mark.parametrize("field", ["id", "total_minor", "created_at"])
+@pytest.mark.parametrize("field", ["id", "total_minor", "created_at", "sales_channel"])
 def test_response_requires_server_fields(response_payload, field):
     del response_payload[field]
     with pytest.raises(ValidationError):
@@ -146,3 +147,31 @@ def test_response_normalizes_timestamp_to_utc(response_payload):
 def test_invalid_list_bounds(field, value):
     with pytest.raises(ValidationError):
         OrderListResponse.model_validate({"items": [], field: value})
+
+
+@pytest.mark.parametrize("channel", ["online", "retail", "partner"])
+def test_known_sales_channels(payload, channel):
+    payload["sales_channel"] = channel
+    assert OrderCreate.model_validate(payload).sales_channel == channel
+
+
+@pytest.mark.parametrize("value", [None, "", "unknown", "Unknown", "Online", " online ", "other", 1, True])
+def test_create_rejects_invalid_sales_channels(payload, value):
+    payload["sales_channel"] = value
+    with pytest.raises(ValidationError) as error:
+        OrderCreate.model_validate(payload)
+    assert error.value.errors()[0]["loc"] == ("sales_channel",)
+
+
+@pytest.mark.parametrize("channel", ["online", "retail", "partner", "unknown"])
+def test_response_preserves_sales_channels(response_payload, channel):
+    response_payload["sales_channel"] = channel
+    assert OrderResponse.model_validate(response_payload).model_dump()["sales_channel"] == channel
+
+
+@pytest.mark.parametrize("channel", ["Unknown", "other", None])
+def test_response_rejects_invalid_sales_channels(response_payload, channel):
+    response_payload["sales_channel"] = channel
+    with pytest.raises(ValidationError) as error:
+        OrderResponse.model_validate(response_payload)
+    assert error.value.errors()[0]["loc"] == ("sales_channel",)

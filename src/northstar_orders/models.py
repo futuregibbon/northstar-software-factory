@@ -25,7 +25,11 @@ class OrderItem(BaseModel):
     unit_price_minor: Annotated[int, Field(strict=True, ge=0, le=100_000_000)]
 
 
-class OrderCreate(BaseModel):
+CreateSalesChannel = Literal["online", "retail", "partner"]
+SalesChannel = Literal[CreateSalesChannel, "unknown"]
+
+
+class OrderFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tenant_id: Reference
@@ -41,9 +45,14 @@ class OrderCreate(BaseModel):
         return items
 
 
-class OrderResponse(OrderCreate):
+class OrderCreate(OrderFields):
+    sales_channel: CreateSalesChannel
+
+
+class OrderResponse(OrderFields):
     """Server-provided fields are required; request models cannot accept them."""
 
+    sales_channel: SalesChannel
     id: UUID
     total_minor: Annotated[int, Field(strict=True, ge=0)]
     created_at: AwareDatetime

@@ -29,3 +29,51 @@ jobs:
 
       - name: Run full test suite
         run: uv run --no-sync pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Set up uv and Python for HTTP integration
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Install locked Python dependencies
+        working-directory: .
+        run: uv sync --locked --group dev
+
+      - name: Run Orders HTTP integration tests
+        working-directory: .
+        run: uv run --no-sync python frontend/integration/run_orders.py
