@@ -29,6 +29,7 @@ def payload():
         "tenant_id": " synthetic-tenant-001 ",
         "customer_reference": "synthetic-customer-001",
         "currency": "GBP",
+        "sales_channel": "online",
         "items": [
             {"sku": "DEMO-Z", "quantity": 2, "unit_price_minor": 1250},
             {"sku": "DEMO-A", "quantity": 3, "unit_price_minor": 99},
@@ -37,7 +38,66 @@ def payload():
     }
 
 
-def test_round_trip_and_persistence(client, payload, database_path):
+def test_list_orders_openapi_contract():
+    schema = create_app().openapi()
+    operation = schema["paths"]["/orders"]["get"]
+    parameters = {
+        parameter["name"]: {
+            key: value for key, value in parameter["schema"].items() if key != "title"
+        }
+        for parameter in operation["parameters"]
+        if parameter["in"] == "query" and not parameter["required"]
+    }
+    limit = {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}
+    offset = {"type": "integer", "minimum": 0, "default": 0}
+    assert parameters == {"limit": limit, "offset": offset}
+    assert "422" in operation["responses"]
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/OrderListResponse"
+    }
+
+    schemas = schema["components"]["schemas"]
+    reference = {"type": "string", "minLength": 1, "maxLength": 100}
+    expected_fields = {
+        "OrderListResponse": {
+            "items": {"type": "array", "items": {"$ref": "#/components/schemas/OrderResponse"}},
+            "limit": limit,
+            "offset": offset,
+        },
+        "OrderResponse": {
+            "id": {"type": "string", "format": "uuid"},
+            "tenant_id": reference,
+            "customer_reference": reference,
+            "currency": {"type": "string", "const": "GBP"},
+            "sales_channel": {"type": "string", "enum": ["online", "retail", "partner", "unknown"]},
+            "items": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/OrderItem"},
+                "minItems": 1,
+                "maxItems": 100,
+            },
+            "total_minor": {"type": "integer", "minimum": 0},
+            "created_at": {"type": "string", "format": "date-time"},
+        },
+        "OrderItem": {
+            "sku": {"type": "string", "minLength": 1, "maxLength": 64},
+            "quantity": {"type": "integer", "minimum": 1, "maximum": 10_000},
+            "unit_price_minor": {"type": "integer", "minimum": 0, "maximum": 100_000_000},
+        },
+    }
+    for name, fields in expected_fields.items():
+        model = schemas[name]
+        # Pagination fields have schema defaults and are covered by HTTP tests below.
+        required = {"items"} if name == "OrderListResponse" else fields.keys()
+        assert set(required) <= set(model["required"])
+        for field, expected in fields.items():
+            actual = model["properties"][field]
+            assert {key: value for key, value in actual.items() if key != "title"} == expected
+
+
+@pytest.mark.parametrize("channel", ["online", "retail", "partner"])
+def test_round_trip_and_persistence(client, payload, database_path, channel):
+    payload["sales_channel"] = channel
     response = client.post("/orders", json=payload)
     assert response.status_code == 201
     order = response.json()
@@ -45,6 +105,7 @@ def test_round_trip_and_persistence(client, payload, database_path):
     assert datetime.fromisoformat(order["created_at"]).utcoffset().total_seconds() == 0
     assert order["total_minor"] == 2797
     assert order["tenant_id"] == "synthetic-tenant-001"
+    assert order["sales_channel"] == channel
     assert order["items"] == payload["items"]
     assert response.headers["location"] == f'/orders/{order["id"]}'
     assert client.get(response.headers["location"]).json() == order
@@ -176,3 +237,41 @@ def test_unusable_path_fails_startup(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         with TestClient(create_app(tmp_path / "missing" / "orders.sqlite3")):
             pytest.fail("Startup should fail")
+
+
+def test_create_order_openapi_sales_channel_contract():
+    schema = create_app().openapi()
+    operation = schema["paths"]["/orders"]["post"]
+    assert operation["requestBody"]["required"] is True
+    assert operation["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/OrderCreate"
+    }
+    assert operation["responses"]["201"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/OrderResponse"
+    }
+    assert "422" in operation["responses"]
+
+    model = schema["components"]["schemas"]["OrderCreate"]
+    assert "sales_channel" in model["required"]
+    channel = model["properties"]["sales_channel"]
+    assert channel["type"] == "string"
+    assert channel["enum"] == ["online", "retail", "partner"]
+    assert "default" not in channel
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"sales_channel": None}, {"sales_channel": ""}, {"sales_channel": "unknown"},
+    {"sales_channel": "Unknown"}, {"sales_channel": "Online"}, {"sales_channel": " online "},
+    {"sales_channel": "other"}, {"sales_channel": 1},
+])
+def test_invalid_sales_channel_returns_fastapi_detail_without_writing(client, payload, database_path, change):
+    payload.pop("sales_channel")
+    response = client.post("/orders", json={**payload, **change})
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert len(detail) == 1
+    assert detail[0]["loc"] == ["body", "sales_channel"]
+    assert detail[0]["type"] == ("literal_error" if change else "missing")
+    assert client.get("/orders").json()["items"] == []
+    with connect(database_path) as connection:
+        assert connection.execute("SELECT count(*) FROM order_items").fetchone()[0] == 0
