@@ -1,0 +1,23 @@
+name: northstar-postgres
+
+services:
+  postgres:
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_DB: northstar
+      POSTGRES_USER: northstar_admin
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set a nonempty POSTGRES_PASSWORD in .env.postgres}"
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "northstar_admin", "-d", "northstar", "-t", "3"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  postgres-data:

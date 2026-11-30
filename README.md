@@ -39,6 +39,14 @@ database returns `{"items":[],"limit":20,"offset":0}`.
 Open [FastAPI interactive API documentation](http://127.0.0.1:8000/docs) to
 inspect request schemas and try endpoints.
 
+## Local PostgreSQL foundation
+
+The standalone PostgreSQL service supports local database verification. The
+Orders API continues to use SQLite. See the [PostgreSQL Docker runbook](docs/docker.md#local-postgresql-foundation)
+for credentials, startup, verification and shutdown, and the
+[foundation specification](docs/specs/postgresql-foundation.md) for engineering
+decisions and acceptance criteria.
+
 ## Try the Orders API
 
 Create an order with all required fields:
