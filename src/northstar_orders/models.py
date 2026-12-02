@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -13,8 +14,20 @@ from pydantic import (
     field_validator,
 )
 
-Reference = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100)]
-Sku = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=64)]
+def reject_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("Embedded NUL is not allowed")
+    return value
+
+
+Reference = Annotated[
+    str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100),
+    AfterValidator(reject_nul),
+]
+Sku = Annotated[
+    str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=64),
+    AfterValidator(reject_nul),
+]
 
 
 class OrderItem(BaseModel):
@@ -29,10 +42,9 @@ CreateSalesChannel = Literal["online", "retail", "partner"]
 SalesChannel = Literal[CreateSalesChannel, "unknown"]
 
 
-class OrderFields(BaseModel):
+class OrderContent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    tenant_id: Reference
     customer_reference: Reference
     currency: Literal["GBP"]
     items: Annotated[list[OrderItem], Field(min_length=1, max_length=100)]
@@ -43,6 +55,14 @@ class OrderFields(BaseModel):
         if len({item.sku for item in items}) != len(items):
             raise ValueError("Duplicate SKUs are not allowed")
         return items
+
+
+class OrderFields(OrderContent):
+    tenant_id: Reference
+
+
+class AuthenticatedOrderCreate(OrderContent):
+    sales_channel: CreateSalesChannel
 
 
 class OrderCreate(OrderFields):

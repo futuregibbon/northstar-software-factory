@@ -27,8 +27,76 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --group dev
 
-      - name: Run full test suite
+      - name: Run default backend suite
         run: uv run --no-sync pytest
+
+  postgresql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NORTHSTAR_STAGE2_DOCKER_TESTS: "1"
+      NORTHSTAR_TEST_DOCKER_HOST: unix:///var/run/docker.sock
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Set up Node.js for live frontend HTTP tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+
+      - name: Install frontend packages and locate system Chrome
+        working-directory: frontend
+        run: |
+          npm ci
+          browser=$(command -v google-chrome || command -v chromium)
+          test -x "$browser"
+          echo "NORTHSTAR_TEST_BROWSER=$browser" >> "$GITHUB_ENV"
+
+      - name: Require local Docker and prepare the fixture image
+        run: |
+          docker --host "$NORTHSTAR_TEST_DOCKER_HOST" info --format '{{.ServerVersion}}'
+          docker --host "$NORTHSTAR_TEST_DOCKER_HOST" pull postgres:17.12-bookworm
+
+      - name: Run the complete PostgreSQL-enabled suite
+        run: uv run --no-sync pytest --junitxml="$RUNNER_TEMP/northstar-postgresql.xml"
+
+      - name: Require PostgreSQL, security and live client coverage without skips
+        run: |
+          uv run --no-sync python - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "northstar-postgresql.xml").getroot()
+          cases = list(root.iter("testcase"))
+          if any(case.find("skipped") is not None for case in cases):
+              raise SystemExit("The PostgreSQL acceptance run must have zero skips")
+          modules = {case.get("classname", "").split(".")[-1] for case in cases}
+          required = {
+              "test_postgresql_stage2", "test_postgresql_import", "test_postgresql_reconcile",
+              "test_postgresql_application",
+              "test_week3_security", "test_week3_adversarial",
+          }
+          names = {case.get("name") for case in cases}
+          live = {"test_live_frontend_postgresql[fresh]", "test_live_frontend_postgresql[historical]",
+                  "test_browser_https_identity_transition"}
+          if not required <= modules or not live <= names:
+              raise SystemExit("Required PostgreSQL suites or live client cases were not collected")
+          PY
 
   frontend:
     runs-on: ubuntu-latest

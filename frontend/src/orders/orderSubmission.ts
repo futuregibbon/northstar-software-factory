@@ -5,7 +5,7 @@ import type { OrderCreate, OrderResponse } from '../api/orders.ts'
 
 export type SubmissionResult =
   | { status: 'created'; order: OrderResponse }
-  | { status: 'rejected' }
+  | { status: 'rejected' | 'expired' }
   | { status: 'invalid-channel' }
   | { status: 'unknown' }
 
@@ -24,6 +24,7 @@ export function makeOrderSubmission(create: typeof createOrder = createOrder) {
     try {
       return { status: 'created', order: await create(order, { signal }) }
     } catch (error) {
+      if (error instanceof OrdersHttpError && error.status === 401) return { status: 'expired' }
       if (error instanceof OrderSalesChannelError) return { status: 'invalid-channel' }
       return error instanceof OrdersHttpError && error.status === 422
         ? { status: 'rejected' }

@@ -11,14 +11,13 @@ export interface DraftItem {
 }
 
 export interface OrderDraft {
-  tenant: string
   reference: string
   salesChannel: string
   items: DraftItem[]
 }
 
 export function emptyDraft(): OrderDraft {
-  return { tenant: '', reference: '', salesChannel: '', items: [emptyItem(0)] }
+  return { reference: '', salesChannel: '', items: [emptyItem(0)] }
 }
 
 export function emptyItem(id: number): DraftItem {
@@ -37,9 +36,7 @@ export type FieldErrors = Record<string, string>
 
 export function validateDraft(draft: OrderDraft): { errors: FieldErrors; order?: OrderCreate } {
   const errors: FieldErrors = {}
-  const tenant = trimOrderText(draft.tenant)
   const reference = trimOrderText(draft.reference)
-  if (!validText(tenant, 100)) errors.tenant = 'Enter a tenant ID of 1 to 100 characters.'
   if (!validText(reference, 100)) errors.reference = 'Enter a customer reference of 1 to 100 characters.'
   const { salesChannel } = draft
   const validChannel = isCreateSalesChannel(salesChannel)
@@ -68,7 +65,7 @@ export function validateDraft(draft: OrderDraft): { errors: FieldErrors; order?:
   })
 
   if (!validChannel || Object.keys(errors).length > 0) return { errors }
-  return { errors, order: { tenant_id: tenant, customer_reference: reference, currency: 'GBP', sales_channel: salesChannel, items } }
+  return { errors, order: { customer_reference: reference, currency: 'GBP', sales_channel: salesChannel, items } }
 }
 
 function validText(value: string, max: number) {

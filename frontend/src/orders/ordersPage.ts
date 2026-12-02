@@ -39,6 +39,7 @@ export function loadOrdersPage(
   request: PageRequest,
   publish: (state: PageState) => void,
   load: typeof listOrders = listOrders,
+  onExpired?: () => void,
 ): () => void {
   const controller = new AbortController()
   let ownsRequest = true
@@ -49,7 +50,10 @@ export function loadOrdersPage(
       if (ownsRequest) publish({ status: page.items.length === 0 ? 'empty' : 'ready', page })
     },
     (error: unknown) => {
-      if (ownsRequest && !(error instanceof OrdersCancelledError)) {
+      if (!ownsRequest || error instanceof OrdersCancelledError) return
+      if (error instanceof OrdersHttpError && error.status === 401 && onExpired) {
+        onExpired()
+      } else {
         publish({ status: 'error', message: describeError(error) })
       }
     },

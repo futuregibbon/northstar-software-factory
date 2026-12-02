@@ -217,3 +217,33 @@ test('formats GBP from minor units without rounding away pennies', () => {
   assert.equal(formatOrderTotal(123_450), '£1,234.50')
   assert.equal(formatOrderTotal(Number.MAX_SAFE_INTEGER), '£90,071,992,547,409.91')
 })
+
+for (const outcome of ['a successful A page', 'an A session-expired response']) {
+  test(`stale ownership suppresses ${outcome} delivered after tenant B is ready`, async (t) => {
+    const { calls, load } = createLoader()
+    const states = []
+    const expirations = []
+    const publish = (state) => states.push(state)
+    const cancelA = loadOrdersPage({ offset: 0 }, publish, load, () => expirations.push('A'))
+    cancelA()
+    assert.equal(calls[0].signal.aborted, true)
+
+    // The loader deliberately ignores AbortSignal and still settles tenant A's promise.
+    const bPage = { ...firstPage, items: [{ ...order, tenant_id: 'tenant-b', customer_reference: 'B-only' }] }
+    t.after(loadOrdersPage({ offset: 0 }, publish, load, () => expirations.push('B')))
+    calls[1].resolve(bPage)
+    await calls[1].promise
+
+    if (outcome === 'a successful A page') {
+      const aPage = { ...firstPage, items: [{ ...order, tenant_id: 'tenant-a', customer_reference: 'A-only' }] }
+      calls[0].resolve(aPage)
+      assert.deepEqual(await calls[0].promise, aPage)
+    } else {
+      const expired = new OrdersHttpError(401)
+      calls[0].reject(expired)
+      await assert.rejects(calls[0].promise, (error) => error === expired)
+    }
+    assert.deepEqual(states, [loading, loading, { status: 'ready', page: bPage }])
+    assert.deepEqual(expirations, [])
+  })
+}

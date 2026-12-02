@@ -27,7 +27,7 @@ test('returns a populated page using the default URL', async (t) => {
 
   assert.deepEqual(await listOrders(), page)
   assert.equal(fetch.mock.callCount(), 1)
-  assert.deepEqual(fetch.mock.calls[0].arguments, ['/api/orders', { signal: new AbortController().signal }])
+  assert.deepEqual(fetch.mock.calls[0].arguments, ['/api/orders', { credentials: 'same-origin', redirect: 'error', signal: new AbortController().signal }])
 })
 
 test('sends explicit pagination, including zero offset, and returns an empty page', async (t) => {
@@ -36,7 +36,7 @@ test('sends explicit pagination, including zero offset, and returns an empty pag
 
   assert.deepEqual(await listOrders({ limit: 1, offset: 0 }), page)
   assert.deepEqual(fetch.mock.calls[0].arguments, [
-    '/api/orders?limit=1&offset=0', { signal: new AbortController().signal },
+    '/api/orders?limit=1&offset=0', { credentials: 'same-origin', redirect: 'error', signal: new AbortController().signal },
   ])
 })
 

@@ -13,7 +13,6 @@ export function isCreateSalesChannel(value: unknown): value is CreateSalesChanne
 }
 
 interface OrderFields {
-  tenant_id: string
   customer_reference: string
   currency: 'GBP'
   items: OrderItem[]
@@ -24,6 +23,7 @@ export interface OrderCreate extends OrderFields {
 }
 
 export interface OrderResponse extends OrderFields {
+  tenant_id: string
   sales_channel: SalesChannel
   id: string
   total_minor: number
@@ -132,7 +132,9 @@ function isOrderList(value: unknown): value is OrderListResponse {
 }
 
 export async function listOrders(
-  { limit, offset, signal }: { limit?: number; offset?: number; signal?: AbortSignal } = {},
+  { limit, offset, signal, csrfToken }: {
+    limit?: number; offset?: number; signal?: AbortSignal; csrfToken?: string
+  } = {},
 ): Promise<OrderListResponse> {
   if (limit !== undefined && !isIntegerInRange(limit, 1, 100)) {
     throw new RangeError('limit must be an integer from 1 to 100')
@@ -144,16 +146,17 @@ export async function listOrders(
   if (limit !== undefined) params.set('limit', String(limit))
   if (offset !== undefined) params.set('offset', String(offset))
   const query = params.toString()
-  return requestOrders(query ? `/api/orders?${query}` : '/api/orders', {}, signal, isOrderList)
+  return requestOrders(query ? `/api/orders?${query}` : '/api/orders',
+    csrfToken ? { headers: { 'X-CSRF-Token': csrfToken } } : {}, signal, isOrderList)
 }
 
-export async function createOrder(order: OrderCreate, { signal }: { signal?: AbortSignal } = {}) {
+export async function createOrder(order: OrderCreate, { signal, csrfToken }: { signal?: AbortSignal; csrfToken?: string } = {}) {
   if (!isCreateSalesChannel(order.sales_channel)) {
     throw new OrderSalesChannelError('sales_channel must be online, retail, or partner')
   }
   return requestOrders('/api/orders', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(csrfToken && { 'X-CSRF-Token': csrfToken }) },
     body: JSON.stringify(order),
     redirect: 'error',
   }, signal, isOrder, 201)
@@ -192,7 +195,7 @@ async function readOrders<T>(
 ): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url, options)
+    response = await fetch(url, { credentials: 'same-origin', redirect: 'error', ...options })
   } catch (cause) {
     throw new OrdersNetworkError(cause)
   }
