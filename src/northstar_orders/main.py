@@ -1,41 +1,67 @@
-"""Local synthetic orders API. Tenant metadata grants no access rights.
-
-Run with: uv run uvicorn northstar_orders.main:app --host 127.0.0.1
-"""
+"""Local synthetic orders API with authenticated PostgreSQL runtime."""
 
 from contextlib import asynccontextmanager
 import logging
-import os
 import sqlite3
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
+from northstar_orders.auth import Authentication
 from northstar_orders.database import DatabasePath, initialize_database
 from northstar_orders.domain import calculate_total_minor
 from northstar_orders.models import OrderCreate, OrderListResponse, OrderResponse
+from northstar_orders.postgresql.orders import PostgreSQLOrderRepository
+from northstar_orders.postgresql.runtime import (
+    CommitUncertain, RuntimeDatabase, Settings, StartupError, StorageError, StorageUnavailable,
+)
 from northstar_orders.repository import OrderRepository
+from northstar_orders.secured_routes import current_session, router as secured_routes
+
+Repository = OrderRepository | PostgreSQLOrderRepository
 
 logger = logging.getLogger(__name__)
 
 
 def create_app(database_path: DatabasePath | None = None) -> FastAPI:
-    path = database_path if database_path is not None else os.environ.get(
-        "NORTHSTAR_DATABASE_PATH", "./synthetic-orders.sqlite3"
-    )
-    repository = OrderRepository(path)
+    def start_repository() -> Repository:
+        if database_path is not None:
+            initialize_database(database_path)
+            return OrderRepository(database_path)
+        repository = PostgreSQLOrderRepository(RuntimeDatabase(Settings.from_environment()))
+        try:
+            repository.check_startup()
+        except StorageError as error:
+            raise StartupError(f"Orders PostgreSQL startup refused ({error.category})") from None
+        return repository
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        initialize_database(path)
+        if database_path is None:
+            app.state.authentication = await run_in_threadpool(Authentication.from_environment)
+        app.state.repository = await run_in_threadpool(start_repository)
         yield
 
     app = FastAPI(title="Northstar Commerce", lifespan=lifespan, debug=False)
 
-    def get_repository() -> OrderRepository:
-        return repository
+    def get_repository(request: Request) -> Repository:
+        return request.app.state.repository
+
+    @app.exception_handler(StorageError)
+    async def postgres_error(request, exc: StorageError):
+        sqlstate = exc.sqlstate or "unavailable"
+        if isinstance(exc, CommitUncertain) and exc.order_id is not None:
+            logger.warning("Order storage failure (%s, SQLSTATE %s, order UUID %s)",
+                           exc.category, sqlstate, exc.order_id)
+        else:
+            logger.warning("Order storage failure (%s, SQLSTATE %s)", exc.category, sqlstate)
+        if isinstance(exc, StorageUnavailable):
+            return JSONResponse(status_code=503, content={"detail": "Order storage temporarily unavailable"})
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
     @app.exception_handler(sqlite3.Error)
     async def storage_error(request, exc: sqlite3.Error):
@@ -45,25 +71,48 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
             return JSONResponse(status_code=503, content={
                 "detail": "Order storage temporarily unavailable"
             })
-        logger.exception("Order storage failure")
+        logger.warning("Legacy order storage failure (SQLite code %s)", code)
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+    if database_path is None:
+        @app.middleware("http")
+        async def secure_orders(request: Request, call_next):
+            path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+            try:
+                if path == "/orders" or path.startswith("/orders/"):
+                    # Authenticate before FastAPI parses a submitted order body.
+                    request.state.order_identity = current_session(request)
+            except HTTPException as error:
+                response = JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+            else:
+                response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        @app.exception_handler(RequestValidationError)
+        async def redact_validation(_request: Request, exc: RequestValidationError):
+            detail = [{key: error[key] for key in ("type", "loc")} for error in exc.errors()]
+            return JSONResponse(status_code=422, content={"detail": detail})
+
+        app.include_router(secured_routes)
+        return app
 
     @app.post("/orders", status_code=201, response_model=OrderResponse)
     def create_order(order: OrderCreate, response: Response,
-                     repository: Annotated[OrderRepository, Depends(get_repository)]):
+                     repository: Annotated[Repository, Depends(get_repository)]):
         created = repository.create(order, calculate_total_minor(order.items))
         response.headers["Location"] = f"/orders/{created.id}"
         return created
 
     @app.get("/orders", response_model=OrderListResponse)
-    def list_orders(repository: Annotated[OrderRepository, Depends(get_repository)],
+    def list_orders(repository: Annotated[Repository, Depends(get_repository)],
                     limit: Annotated[int, Query(ge=1, le=100)] = 20,
                     offset: Annotated[int, Query(ge=0)] = 0):
         return repository.list(limit=limit, offset=offset)
 
     @app.get("/orders/{order_id}", response_model=OrderResponse)
     def get_order(order_id: UUID,
-                  repository: Annotated[OrderRepository, Depends(get_repository)]):
+                  repository: Annotated[Repository, Depends(get_repository)]):
         order = repository.get(order_id)
         if order is None:
             raise HTTPException(status_code=404, detail="Order not found")

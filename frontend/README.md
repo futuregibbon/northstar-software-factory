@@ -9,15 +9,62 @@ with `node --test` and uses Node's native TypeScript stripping for the API clien
 | Command | Purpose |
 | --- | --- |
 | `npm ci` | Install dependencies from the lockfile. |
-| `npm run dev` | Start Vite on localhost and open the URL printed in the terminal. |
+| `npm run dev` | Start the loopback HTTPS Vite server with the certificate settings below. |
 | `npm run typecheck` | Check TypeScript in strict mode without emitting files. |
 | `npm run lint` | Lint the frontend source, tests, and Vite configuration with Oxlint. |
 | `npm test` | Run isolated Orders API client and dashboard behavior tests. |
 | `npm run build` | Build production assets into `dist/`. |
 
-The Orders API client requests `/api/orders`. Vite forwards this path to
-`http://127.0.0.1:8000/orders` in development. Production hosting needs
-its own same-origin `/api` route to the backend.
+## Local HTTPS development
+
+Use a [disposable PostgreSQL target](../docs/postgresql-stage2-runbook.md#isolated-rehearsal)
+with migrations through version 4, an
+isolated app role password file, and an independently confirmed target UUID.
+Use a trusted loopback development certificate. Obtain approval before
+`mkcert -install` adds local CA trust. With `mkcert` installed, run from the
+repository root in an isolated development environment:
+
+```sh
+umask 077
+auth_dir=$(mktemp -d "${TMPDIR:-/tmp}/northstar-auth.XXXXXXXX")
+export CAROOT="$auth_dir/ca"
+mkcert -install
+mkcert -cert-file "$auth_dir/https.pem" -key-file "$auth_dir/https-key.pem" 127.0.0.1
+.venv/bin/python -m northstar_orders.provision_account \
+  --file "$auth_dir/accounts.json" --user-id operator-a --login operator-a \
+  --tenant-id synthetic-a --role operator
+.venv/bin/python -m northstar_orders.provision_account \
+  --file "$auth_dir/accounts.json" --user-id viewer-b --login viewer-b \
+  --tenant-id synthetic-b --role viewer
+```
+
+Provisioning prompts for passwords and writes only hashes. Reprovision an
+existing user ID to rotate its password or change its role. Pass `--disabled`
+to disable the user. Only a worker restart loads the updated manifest, and
+that restart invalidates all existing sessions. Serialise manifest edits.
+
+Set the following four `NS_DEV_PG_*` settings to your disposable target.
+From the same shell, launch the API in the background and Vite in the foreground:
+
+```sh
+env -i PATH="$PATH" \
+  NORTHSTAR_PG_HOST=127.0.0.1 NORTHSTAR_PG_PORT="${NS_DEV_PG_PORT:?}" \
+  NORTHSTAR_PG_DATABASE="${NS_DEV_PG_DATABASE:?}" NORTHSTAR_PG_TARGET_ID="${NS_DEV_PG_TARGET_ID:?}" \
+  NORTHSTAR_PG_PASSWORD_FILE="${NS_DEV_PG_PASSWORD_FILE:?}" \
+  NORTHSTAR_AUTH_ORIGIN=https://127.0.0.1:5173 NORTHSTAR_AUTH_ACCOUNTS_FILE="$auth_dir/accounts.json" \
+  .venv/bin/python -m uvicorn northstar_orders.main:app \
+    --host 127.0.0.1 --port 18000 --workers 1 --lifespan on --no-access-log &
+api_pid=$!
+NORTHSTAR_DEV_CERT="$auth_dir/https.pem" NORTHSTAR_DEV_KEY="$auth_dir/https-key.pem" \
+  NORTHSTAR_DEV_API_PORT=18000 npm --prefix frontend run dev -- --port 5173
+kill "$api_pid"
+```
+
+Open `https://127.0.0.1:5173` and sign in. Vite strips `/api` and proxies to
+the loopback API. The browser uses HTTPS and Secure cookies throughout.
+Remove the temporary development CA from your trust store with
+`mkcert -uninstall` under the same `CAROOT` when finished. Use a different
+browser profile from any existing Northstar session.
 
 `listOrders({ limit, offset, signal })` accepts an optional `AbortSignal`.
 The default 10-second deadline covers waiting for the response and reading its
@@ -32,18 +79,23 @@ any HTTP request.
 
 Use Node.js 26.x, uv, and Python 3.13 on macOS or Linux. From the repository
 root, prepare the locked Python environment with `uv sync --locked --group dev`.
-Then run the same command used by frontend CI:
+The PostgreSQL CI job runs the production HTTP client against fresh and
+historical disposable PostgreSQL databases. It also exercises the built React
+app over HTTPS in an isolated profile. Install frontend packages with
+`npm ci` and set `NORTHSTAR_TEST_BROWSER` to an installed Chrome or Chromium
+executable. Use the [consolidated learner command and built serving guide](../docs/week-3-security-rollout.md).
+The frontend job also keeps the explicit SQLite
+regression:
 
 ```sh
 uv run --no-sync python frontend/integration/run_orders.py
 ```
 
-The runner starts the real FastAPI app in Uvicorn on an OS-assigned loopback
-port for each of two disposable databases. One starts fresh and the other is
-created from the pre-channel schema with synthetic legacy orders before FastAPI
-starts. The runner waits for HTTP readiness, runs the Node suite, and cleans up
-both processes and databases. Startup, verification, and shutdown have
-deadlines. Failures include recent Uvicorn logs.
+The runner starts FastAPI in Uvicorn on an OS-assigned loopback port. The
+historical case starts with the pre-channel schema and synthetic orders.
+The PostgreSQL case imports those orders into its disposable target before
+starting the API. Startup, verification, and shutdown have deadlines.
+Failures include recent Uvicorn logs.
 
 The Node suite uses the production `createOrder()` and `listOrders()` clients
 with synthetic fixtures. Its fetch adapter maps the relative `/api/orders`
@@ -51,12 +103,15 @@ requests to the temporary server's `/orders` route and rejects redirects. It
 verifies an empty database, persisted orders, server totals against fixed
 expected values, pagination, and that FastAPI HTTP 422 responses leave the list
 unchanged. All three known channels round-trip through the production client,
-and the legacy run verifies Unknown orders via that same client. Vite routing and browser behavior are outside the suite's coverage. The existing
+and the legacy run verifies Unknown orders via that same client. A separate
+browser test covers the built same-origin app, cookie attributes and an identity switch
+with a delayed Orders response. The existing
 `npm test` command continues to run the fast, isolated frontend tests separately.
 
 ## Browser verification
 
-Run Vite and the loopback FastAPI server with a temporary SQLite database.
+Run Vite and the loopback FastAPI server against an approved synthetic
+PostgreSQL target.
 Create orders through the API using synthetic data. Verify loading, the empty
 state, populated table cells, and the page controls. With exactly 20 orders,
 confirm that Next can reach an empty page and Previous returns to the orders.

@@ -10,6 +10,7 @@ import pytest
 
 from northstar_orders.database import connect
 from northstar_orders.main import create_app
+from northstar_orders.postgresql.runtime import StartupError
 
 
 @pytest.fixture
@@ -175,6 +176,20 @@ def test_missing_fields_duplicates_and_malformed_json(client, payload):
     assert client.get("/orders").json()["items"] == []
 
 
+@pytest.mark.parametrize(("field", "location"), [
+    ("tenant_id", ["body", "tenant_id"]),
+    ("customer_reference", ["body", "customer_reference"]),
+    ("sku", ["body", "items", 0, "sku"]),
+])
+def test_embedded_nul_returns_validation_error_without_writing(client, payload, field, location):
+    target = payload["items"][0] if field == "sku" else payload
+    target[field] = "synthetic\x00text"
+    response = client.post("/orders", json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == location
+    assert client.get("/orders").json()["items"] == []
+
+
 def test_failed_insert_rolls_back_and_hides_details(client, payload, database_path):
     existing = client.post("/orders", json=payload).json()
     with connect(database_path) as connection:
@@ -217,19 +232,21 @@ def test_extended_locked_code_returns_503(client, monkeypatch):
 def test_configuration_and_startup_only_initialization(tmp_path, monkeypatch):
     module = importlib.import_module("northstar_orders.main")
     monkeypatch.chdir(tmp_path)
+    for key in ("HOST", "PORT", "DATABASE", "TARGET_ID", "PASSWORD_FILE"):
+        monkeypatch.delenv(f"NORTHSTAR_PG_{key}", raising=False)
+    env_path = tmp_path / "env.sqlite3"
+    monkeypatch.setenv("NORTHSTAR_DATABASE_PATH", str(env_path))
     importlib.reload(module)
     default_path = tmp_path / "synthetic-orders.sqlite3"
     assert not default_path.exists()
-    with TestClient(module.app):
-        assert default_path.exists()
-    env_path = tmp_path / "env.sqlite3"
-    monkeypatch.setenv("NORTHSTAR_DATABASE_PATH", str(env_path))
-    configured = module.create_app()
-    assert not env_path.exists()
-    with TestClient(configured):
-        assert env_path.exists()
+    with pytest.raises(StartupError):
+        with TestClient(module.app):
+            pytest.fail("Normal startup must require PostgreSQL configuration")
+    assert not default_path.exists() and not env_path.exists()
     explicit_path = tmp_path / "explicit.sqlite3"
-    with TestClient(module.create_app(explicit_path)):
+    app = module.create_app(explicit_path)
+    assert not explicit_path.exists()
+    with TestClient(app):
         assert explicit_path.exists()
 
 
@@ -244,14 +261,15 @@ def test_create_order_openapi_sales_channel_contract():
     operation = schema["paths"]["/orders"]["post"]
     assert operation["requestBody"]["required"] is True
     assert operation["requestBody"]["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/OrderCreate"
+        "$ref": "#/components/schemas/AuthenticatedOrderCreate"
     }
     assert operation["responses"]["201"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/OrderResponse"
     }
     assert "422" in operation["responses"]
 
-    model = schema["components"]["schemas"]["OrderCreate"]
+    model = schema["components"]["schemas"]["AuthenticatedOrderCreate"]
+    assert "tenant_id" not in model["properties"]
     assert "sales_channel" in model["required"]
     channel = model["properties"]["sales_channel"]
     assert channel["type"] == "string"

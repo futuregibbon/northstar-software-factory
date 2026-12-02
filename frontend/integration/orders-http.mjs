@@ -1,14 +1,38 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createOrder, listOrders, OrdersHttpError } from '../src/api/orders.ts'
 
 const server = new URL(process.env.NORTHSTAR_TEST_ORIGIN)
-assert.match(server.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.match(server.origin, /^https?:\/\/127\.0\.0\.1:\d+$/)
 assert.equal(server.href, `${server.origin}/`)
 
 const nativeFetch = globalThis.fetch
 const mode = process.env.NORTHSTAR_TEST_DATABASE
 assert.ok(mode === 'fresh' || mode === 'legacy')
+
+const testAuth = process.env.NORTHSTAR_TEST_AUTH_FILE
+const authenticated = Boolean(testAuth)
+assert.equal(server.protocol, authenticated ? 'https:' : 'http:')
+const sessionHeaders = {}
+if (authenticated) {
+  const login = await nativeFetch(new URL('/auth/login', server), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: server.origin, 'X-Northstar-Login': '1' },
+    body: await readFile(testAuth, 'utf8'),
+    redirect: 'error',
+  })
+  assert.equal(login.status, 204)
+  const cookie = login.headers.get('set-cookie')
+  assert.ok(cookie && cookie.startsWith('__Host-northstar-session='))
+  sessionHeaders.Cookie = cookie.split(';', 1)[0]
+  const session = await nativeFetch(new URL('/auth/session', server), { headers: sessionHeaders })
+  assert.equal(session.status, 200)
+  sessionHeaders['X-CSRF-Token'] = (await session.json()).csrf_token
+  sessionHeaders.Origin = server.origin
+}
+
+const tenantFields = authenticated ? {} : { tenant_id: 'synthetic-http-tenant' }
 
 async function fetchOrders(input, options) {
   // Node's fetch needs an absolute URL. Accept only the client's orders route.
@@ -22,7 +46,8 @@ async function fetchOrders(input, options) {
   if (options?.redirect === 'follow') throw new TypeError('The Orders test adapter cannot follow redirects')
   const target = new URL(input, server)
   target.pathname = '/orders'
-  return nativeFetch(target, { ...options, redirect: options?.redirect ?? 'error' })
+  return nativeFetch(target, { ...options, headers: { ...options?.headers, ...sessionHeaders },
+    redirect: options?.redirect ?? 'error' })
 }
 
 const fixtures = [
@@ -61,13 +86,13 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
   let fullPage
   await t.test('POST fixtures round-trip through listOrders', async () => {
     for (const { customer_reference, sales_channel, items, total } of fixtures) {
-      const payload = { tenant_id: 'synthetic-http-tenant', customer_reference, currency: 'GBP', sales_channel, items }
+      const payload = { ...tenantFields, customer_reference, currency: 'GBP', sales_channel, items }
       const created = await createOrder(payload)
       const { id, created_at, total_minor } = created
-      assert.deepEqual(created, { ...payload, id, created_at, total_minor: total })
+      assert.deepEqual(created, { ...payload, tenant_id: 'synthetic-http-tenant', id, created_at, total_minor: total })
       assert.equal(total_minor, total, `POST total for ${customer_reference}`)
       assert.equal(expected.has(id), false, 'server assigns distinct IDs')
-      expected.set(id, { ...payload, id, created_at, total_minor: total })
+      expected.set(id, { ...payload, tenant_id: 'synthetic-http-tenant', id, created_at, total_minor: total })
     }
 
     fullPage = await listOrders()
@@ -92,7 +117,7 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
   await t.test('FastAPI rejects an invalid POST without adding an order', async () => {
     assert.ok(fullPage, 'populated page is required for the rejection check')
     const payload = {
-      tenant_id: 'synthetic-http-tenant',
+      ...tenantFields,
       customer_reference: 'synthetic-http-rejected',
       currency: 'GBP',
       sales_channel: 'online',
@@ -111,7 +136,7 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(5_000),
         body: JSON.stringify({
-          tenant_id: 'synthetic-http-tenant',
+          ...tenantFields,
           customer_reference: 'synthetic-http-invalid-channel',
           currency: 'GBP',
           items: [{ sku: 'SYNTH-INVALID-CHANNEL', quantity: 1, unit_price_minor: 1 }],

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { createSalesChannels } from '../api/orders.ts'
+import { createOrder, createSalesChannels } from '../api/orders.ts'
 import { salesChannelLabels } from './salesChannelLabels.ts'
 import { formatOrderTotal } from './formatOrderTotal.ts'
 import { emptyDraft, emptyItem, maxOrderItems, validateDraft } from './orderDraft.ts'
@@ -10,15 +10,18 @@ import type { SubmissionResult } from './orderSubmission.ts'
 
 type Feedback = SubmissionResult | { status: 'invalid' | 'submitting' }
 
-export function OrderCreateForm({ onCreated, onCheckOrders }: {
+export function OrderCreateForm({ onCreated, onCheckOrders, csrfToken, onExpired }: {
   onCreated: () => void
   onCheckOrders: () => void
+  csrfToken: string
+  onExpired: () => void
 }) {
   const [draft, setDraft] = useState(emptyDraft)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [feedback, setFeedback] = useState<Feedback>()
   const [unknownOutcome, setUnknownOutcome] = useState(false)
-  const [submission] = useState(makeOrderSubmission)
+  const [submission] = useState(() => makeOrderSubmission((order, options) =>
+    createOrder(order, { ...options, csrfToken })))
   const activeRequest = useRef<AbortController | null>(null)
   const nextItemId = useRef(1)
 
@@ -44,6 +47,10 @@ export function OrderCreateForm({ onCreated, onCheckOrders }: {
     activeRequest.current = null
     if (controller.signal.aborted) return
 
+    if (result.status === 'expired') {
+      onExpired()
+      return
+    }
     setDraft((current) => draftAfterSubmission(current, result))
     if (result.status === 'invalid-channel') {
       setErrors({ salesChannel: 'Select Retail, Partner, or Online.' })
@@ -93,8 +100,6 @@ export function OrderCreateForm({ onCreated, onCheckOrders }: {
       <h2 id="create-order-heading">Create order</h2>
       <fieldset disabled={feedback?.status === 'submitting'}>
         <legend>Order details</legend>
-        <OrderField name="tenant" label="Tenant ID" value={draft.tenant} error={errors.tenant}
-          onChange={(tenant) => setDraft((current) => ({ ...current, tenant }))} />
         <OrderField name="reference" label="Customer reference" value={draft.reference} error={errors.reference}
           onChange={(reference) => setDraft((current) => ({ ...current, reference }))} />
         <div className="order-field">

@@ -7,6 +7,8 @@ from pathlib import Path
 import signal
 import socket
 import sqlite3
+import ssl
+import json
 import subprocess
 import sys
 import tempfile
@@ -20,20 +22,22 @@ REPO_ROOT = SUITE.parents[2]
 LEGACY_FIXTURES = REPO_ROOT / "tests" / "fixtures"
 
 
-def wait_for_api(server, port, check_interruption):
+def wait_for_api(server, port, check_interruption, *, certificate=None):
     deadline = time.monotonic() + READY_TIMEOUT
     while time.monotonic() < deadline:
         check_interruption()
         if server.poll() is not None:
             raise RuntimeError(f"Uvicorn exited during startup (status {server.returncode})")
-        probe = http.client.HTTPConnection("127.0.0.1", port, timeout=0.25)
+        probe = (http.client.HTTPSConnection("127.0.0.1", port, timeout=0.25,
+                                             context=ssl.create_default_context(cafile=certificate))
+                 if certificate else http.client.HTTPConnection("127.0.0.1", port, timeout=0.25))
         try:
             probe.request("GET", "/orders")
             status = probe.getresponse().status
         except (OSError, http.client.HTTPException):
             time.sleep(0.05)
         else:
-            if status != 200:
+            if status != (401 if certificate else 200):
                 raise RuntimeError(f"Orders readiness probe returned HTTP {status}")
             return
         finally:
@@ -71,34 +75,67 @@ def seed_legacy_database(path):
             connection.executescript((LEGACY_FIXTURES / name).read_text())
 
 
-def run_suite(directory, check_interruption, *, legacy=False):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("UVICORN_")}
-    path = directory / "orders.sqlite3"
-    if legacy:
-        seed_legacy_database(path)
-    env["NORTHSTAR_DATABASE_PATH"] = str(path)
+def sqlite_test_app():
+    from northstar_orders.main import create_app
+
+    return create_app(Path(os.environ["NORTHSTAR_TEST_SQLITE_PATH"]))
+
+
+def issue_test_certificate(directory):
+    key, certificate = directory / "https-key.pem", directory / "https-cert.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-out", str(certificate), "-keyout", str(key)],
+                   check=True, capture_output=True, timeout=10)
+    return key, certificate
+
+
+def run_suite(directory, check_interruption, *, legacy=False, pg_environment=None,
+              account_file=None, credentials=None):
+    env = {"PATH": os.environ["PATH"]}
+    certificate = None
+    if pg_environment is None:
+        path = directory / "orders.sqlite3"
+        if legacy:
+            seed_legacy_database(path)
+        env["NORTHSTAR_TEST_SQLITE_PATH"] = str(path)
+        entrypoint = ["frontend.integration.run_orders:sqlite_test_app", "--factory"]
+    else:
+        env.update(pg_environment)
+        if account_file is None or credentials is None:
+            raise ValueError("PostgreSQL HTTP tests require isolated authentication fixtures")
+        key, certificate = issue_test_certificate(directory)
+        env["NORTHSTAR_AUTH_ACCOUNTS_FILE"] = str(account_file)
+        entrypoint = ["northstar_orders.main:app", "--ssl-keyfile", str(key), "--ssl-certfile", str(certificate)]
+        credential_path = directory / "http-test-account.json"
+        credential_path.touch(mode=0o600, exist_ok=False)
+        credential_path.write_text(json.dumps(credentials), encoding="utf-8")
     with (directory / "uvicorn.log").open("w+b") as server_log:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
                 fd = listener.fileno()
+                origin = f"{'https' if certificate else 'http'}://127.0.0.1:{port}"
+                if certificate:
+                    env["NORTHSTAR_AUTH_ORIGIN"] = origin
                 server = subprocess.Popen(
-                    [sys.executable, "-m", "uvicorn", "northstar_orders.main:app",
+                    [sys.executable, "-m", "uvicorn", *entrypoint,
                      "--fd", str(fd), "--lifespan", "on", "--timeout-graceful-shutdown", "2"],
                     cwd=REPO_ROOT, env=env, pass_fds=(fd,), start_new_session=True,
                     stdout=server_log, stderr=subprocess.STDOUT,
                 )
             try:
-                wait_for_api(server, port, check_interruption)
+                wait_for_api(server, port, check_interruption, certificate=certificate)
+                node_env = {"PATH": os.environ["PATH"], "NORTHSTAR_TEST_ORIGIN": origin,
+                            "NORTHSTAR_TEST_DATABASE": "legacy" if legacy else "fresh"}
+                if certificate:
+                    node_env.update(NODE_EXTRA_CA_CERTS=str(certificate),
+                                    NORTHSTAR_TEST_AUTH_FILE=str(credential_path))
                 tests = subprocess.Popen(
                     ["node", "--test", "--test-isolation=none", str(SUITE)],
                     cwd=REPO_ROOT, start_new_session=True,
-                    env={
-                        **os.environ,
-                        "NORTHSTAR_TEST_ORIGIN": f"http://127.0.0.1:{port}",
-                        "NORTHSTAR_TEST_DATABASE": "legacy" if legacy else "fresh",
-                    },
+                    env=node_env,
                 )
                 try:
                     status = wait_for_tests(tests, check_interruption)

@@ -6,13 +6,11 @@ import { draftAfterSubmission, makeOrderSubmission } from '../src/orders/orderSu
 import { changePageRequest, loadOrdersPage } from '../src/orders/ordersPage.ts'
 
 const draft = {
-  tenant: ' synthetic-tenant ',
   reference: ' synthetic-reference ',
   salesChannel: 'online',
   items: [{ id: 0, sku: ' SYNTH-A ', quantity: '2', price: '0.29' }],
 }
 const payload = {
-  tenant_id: 'synthetic-tenant',
   customer_reference: 'synthetic-reference',
   currency: 'GBP',
   sales_channel: 'online',
@@ -20,6 +18,7 @@ const payload = {
 }
 const created = {
   ...payload,
+  tenant_id: 'synthetic-tenant',
   id: '12345678-1234-4321-8765-123456789abc',
   created_at: '2026-11-29T12:00:00Z',
   total_minor: 58,
@@ -33,7 +32,7 @@ test('accepts backend boundaries for Unicode text, quantity, price, and line cou
   const items = Array.from({ length: 100 }, (_, id) => ({
     id, sku: '😀'.repeat(62) + String(id), quantity: '10000', price: '1000000.00',
   }))
-  const { errors, order } = validateDraft({ tenant: '😀'.repeat(100), reference: 'X'.repeat(100), salesChannel: 'online', items })
+  const { errors, order } = validateDraft({ reference: 'X'.repeat(100), salesChannel: 'online', items })
   assert.deepEqual(errors, {})
   assert.equal(order.items.length, 100)
   assert.equal(order.items[99].quantity, 10_000)
@@ -41,9 +40,7 @@ test('accepts backend boundaries for Unicode text, quantity, price, and line cou
 })
 
 const invalidDrafts = [
-  ['blank tenant', { tenant: '\u0085 \t' }, 'tenant'],
   ['long reference', { reference: 'a'.repeat(101) }, 'reference'],
-  ['long tenant', { tenant: '😀'.repeat(101) }, 'tenant'],
   ['missing items', { items: [] }, 'items'],
   ['too many items', { items: Array.from({ length: 101 }, (_, id) => ({ ...draft.items[0], id, sku: String(id) })) }, 'items'],
   ['duplicate trimmed SKU', { items: [...draft.items, { ...draft.items[0], id: 1, sku: 'SYNTH-A' }] }, 'sku-1'],
@@ -84,12 +81,13 @@ for (const [input, expected] of [
 
 test('createOrder sends one JSON POST, rejects redirects, and returns the validated 201', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(created, { status: 201 }))
-  assert.deepEqual(await createOrder(payload), created)
+  assert.deepEqual(await createOrder(payload, { csrfToken: 'fixture-csrf' }), created)
   assert.equal(fetch.mock.callCount(), 1)
   const [url, options] = fetch.mock.calls[0].arguments
   assert.equal(url, '/api/orders')
   assert.equal(options.method, 'POST')
   assert.equal(options.headers['Content-Type'], 'application/json')
+  assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf')
   assert.equal(options.redirect, 'error')
   assert.deepEqual(JSON.parse(options.body), payload)
 })

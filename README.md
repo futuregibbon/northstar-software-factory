@@ -1,108 +1,41 @@
-# Northstar Commerce — Week 1
+# Northstar Commerce
 
 A local learning project implementing an Orders API with Python 3.13, FastAPI,
-Pydantic, and SQLite. Create, list, and retrieve synthetic orders through a small
+Pydantic, and PostgreSQL. Create, list, and retrieve synthetic orders through a small
 HTTP-to-database application.
 
-**Use synthetic data exclusively and keep the API accessible only on localhost.**
-There is no authentication, authorisation, or tenant isolation.
+**Use synthetic data and accounts exclusively. Bind the application and database
+to IPv4 loopback.**
 
 ## Developer quickstart
 
-Prerequisites: Git, Docker running (for example, Docker Desktop on macOS), curl,
-and a POSIX-compatible shell. The repository is currently private and requires
-authorised GitHub access. Building also requires registry and package-index access.
-
-```sh
-git clone https://github.com/futuregibbon/northstar-software-factory.git
-cd northstar-software-factory
-
-docker build --pull -t northstar-commerce:local .
-docker volume create northstar-commerce-data
-docker run --detach --name northstar-commerce \
-  --publish 127.0.0.1:8000:8000 \
-  --mount type=volume,source=northstar-commerce-data,target=/data \
-  northstar-commerce:local
-```
-
-These commands assume port 8000 is available and no container already uses the
-name `northstar-commerce`. Check startup:
-
-```sh
-docker logs northstar-commerce
-curl --fail --show-error http://127.0.0.1:8000/orders
-```
-
-If curl runs before startup completes, review the logs and retry it. A fresh
-database returns `{"items":[],"limit":20,"offset":0}`.
-
-Open [FastAPI interactive API documentation](http://127.0.0.1:8000/docs) to
-inspect request schemas and try endpoints.
-
-## Local PostgreSQL foundation
-
-The standalone PostgreSQL service supports local database verification. The
-Orders API continues to use SQLite. See the [PostgreSQL Docker runbook](docs/docker.md#local-postgresql-foundation)
-for credentials, startup, verification and shutdown, and the
-[foundation specification](docs/specs/postgresql-foundation.md) for engineering
-decisions and acceptance criteria.
-
-## Try the Orders API
-
-Create an order with all required fields:
-
-```sh
-curl --fail --show-error --include \
-  --request POST http://127.0.0.1:8000/orders \
-  --header 'Content-Type: application/json' \
-  --data '{
-    "tenant_id": "synthetic-tenant-001",
-    "customer_reference": "synthetic-customer-001",
-    "currency": "GBP",
-    "sales_channel": "online",
-    "items": [
-      {
-        "sku": "DEMO-WIDGET",
-        "quantity": 2,
-        "unit_price_minor": 1250
-      }
-    ]
-  }'
-```
-
-The response is `201 Created` with a `Location: /orders/{id}` header, a generated
-UUID and UTC timestamp, the stored sales channel, and `total_minor: 2500` (£25.00). Repeating POST creates
-another order; idempotency is not implemented.
-
-List orders:
-
-```sh
-curl --fail --show-error \
-  'http://127.0.0.1:8000/orders?limit=20&offset=0'
-```
-
-Retrieve the order by pasting the UUID returned by POST:
-
-```sh
-printf 'Paste the order UUID returned by POST: '
-read -r ORDER_ID
-curl --fail --show-error \
-  "http://127.0.0.1:8000/orders/$ORDER_ID"
-```
+Use the [local HTTPS development guide](frontend/README.md#local-https-development)
+to configure an isolated PostgreSQL 17 target, provision synthetic accounts and
+start the authenticated API and React UI on loopback. Sign in as a synthetic
+operator to create an order. A viewer can list and read orders for their tenant.
+Use the [Week 3 rollout runbook](docs/week-3-security-rollout.md) for built
+same-origin HTTPS serving, read-only acceptance and fail-closed rollback.
 
 ## API contract
 
+The built app serves React at `/` and mounts the API at `/api`. The paths
+below are relative to that API prefix.
+
 | Endpoint | Behaviour |
 | --- | --- |
-| `POST /orders` | Create an order; return `201` and its location |
+| `POST /auth/login` | Authenticate and set a new session cookie |
+| `GET /auth/session` | Return the current user, tenant, role and CSRF token |
+| `POST /auth/logout` | Revoke the session and clear the cookie |
+| `POST /orders` | Create for the operator’s tenant and return `201` and its location |
 | `GET /orders` | Return an `items` array with `limit` and `offset` |
-| `GET /orders/{order_id}` | Retrieve an order by UUID; return `404` if absent |
+| `GET /orders/{order_id}` | Retrieve a tenant-owned order by UUID and return `404` for a missing or foreign order |
 
-Requests require `tenant_id`, `customer_reference`, `currency: "GBP"`, a
+Creation takes `customer_reference`, `currency: "GBP"`, a
 `sales_channel` of `online`, `retail`, or `partner`, and
 1–100 items containing `sku`, `quantity`, and `unit_price_minor`. Strings are
 trimmed; quantities and prices must be integers; duplicate SKUs and unknown
-fields are rejected. IDs, timestamps, and totals are server supplied. Order
+fields are rejected, including client-supplied `tenant_id`. The server assigns
+tenants, IDs, timestamps and totals. Order
 responses always include `sales_channel`. Legacy orders return `unknown`. A
 missing channel or a create request with `unknown` returns HTTP 422.
 
@@ -110,40 +43,37 @@ Money uses integer minor units: `1250` means £12.50. The server calculates
 `total_minor` as the sum of quantity multiplied by unit price.
 
 Listing defaults to `limit=20&offset=0`, accepts limits of 1–100 and nonnegative
-offsets, and sorts by creation time descending, then ID ascending. Invalid
-requests return `422`; SQLite busy/locked errors return `503`; other SQLite
-errors return a generic `500`. See [/docs](http://127.0.0.1:8000/docs) for full
-schemas and validation details.
+offsets, and sorts the authenticated tenant’s rows by creation time descending,
+then ID ascending. Unauthenticated Orders requests return `401`. Invalid
+requests, including embedded NUL in order text fields, return `422`. Transient
+storage failures return `503` and unexpected storage failures return a generic
+`500`. An unacknowledged POST commit can have succeeded. Inspect stored orders
+before resubmitting. See `/api/docs` on the configured HTTPS origin for the
+schema and validation details.
 
 ## Architecture
 
-The application uses one FastAPI process and Python's built-in `sqlite3` module,
-with direct parameterized SQL and no ORM or external database service.
+One host-run Uvicorn worker terminates TLS and serves the built React app and
+FastAPI on the same origin. FastAPI uses synchronous Psycopg 3 and parameterised
+SQL. Each repository operation owns its connection and transaction. Writes are
+atomic and multi-query reads use a read-only repeatable-read snapshot. Startup
+checks the approved database marker, schema revision, and app privileges.
 
 | File | Responsibility |
 | --- | --- |
 | [main.py](src/northstar_orders/main.py) | App factory, routes, startup, HTTP error mapping |
-| [models.py](src/northstar_orders/models.py) | Pydantic request and response validation |
-| [domain.py](src/northstar_orders/domain.py) | Pure integer total calculation |
-| [repository.py](src/northstar_orders/repository.py) | SQL and persistence mappings |
-| [database.py](src/northstar_orders/database.py) | Connections, schema initialization, and versioned migration |
+| [web.py](src/northstar_orders/web.py) | Built React assets and mounted API |
+| [auth.py](src/northstar_orders/auth.py) and [secured_routes.py](src/northstar_orders/secured_routes.py) | Account loading, sessions, CSRF and Orders authorisation |
+| [models.py](src/northstar_orders/models.py) | Request and response validation |
+| [domain.py](src/northstar_orders/domain.py) | Integer total calculation |
+| [orders.py](src/northstar_orders/postgresql/orders.py) | PostgreSQL repository |
+| [runtime.py](src/northstar_orders/postgresql/runtime.py) | Admission control and connection ownership |
 
-Orders and line items occupy two tables. Creation is atomic; connections enable
-foreign keys and use a five-second lock timeout. Startup creates a fresh
-schema or upgrades the supported unversioned schema in a write transaction.
-The migration adds the sales channel with a storage default of `unknown` for
-historical orders and leaves order and line-item data in place.
-
-Stop legacy services and other SQLite writers before upgrading and take a
-consistent backup. The storage default also applies to any legacy SQL insert
-that omits the field, so an old writer could create new `unknown` orders.
-Upgrade the API and its clients together. Verify startup and reads before
-resuming writes. Restore the verified pre-upgrade backup with the old
-application if cutover fails before writes resume. Once new writes exist,
-prefer a forward fix and preserve a fresh backup before any recovery action.
-The old binary cannot safely read the upgraded schema. See the
-[sales channel specification](docs/specs/sales-channel-tracking.md) for the
-upgrade, compatibility, and rollback details.
+SQLite initialization and the legacy repository remain available for explicit
+legacy tests and migration or recovery tooling. Normal application startup
+requires PostgreSQL and a valid synthetic account manifest. See the
+[Week 3 security specification](docs/specs/week-3-authentication-and-tenant-isolation.md)
+for session lifecycle, threat model and rollout boundaries.
 
 ## Automated tests
 
@@ -162,68 +92,45 @@ uv run --no-sync pytest tests/unit
 uv run --no-sync pytest tests/integration
 ```
 
-Tests cover validation, totals, persistence, pagination, transactions, database
-constraints, storage failures, and the absence of tenant isolation. Integration
-tests use temporary SQLite files and FastAPI's test client; no running API or
-Docker container is required. The production image excludes tests and development
-dependencies.
+The default command runs non-Docker tests and reports the disposable PostgreSQL
+cases as skipped. The [Week 3 verification procedure](docs/week-3-security-rollout.md#learner-verification)
+runs the complete suite. [GitHub Actions CI](.github/workflows/ci.yml) checks the
+backend, frontend typecheck, lint, tests and build, and the Orders HTTP client.
+Its PostgreSQL job also runs migration, import and reconciliation checks,
+security regressions, and the built HTTPS browser flow. The job requires
+disposable Docker fixtures and zero skips.
 
-[GitHub Actions CI](.github/workflows/ci.yml) runs locked dependency installation
-and Python tests on pushes and pull requests. It does not build Docker images.
-
-## Persistence and container lifecycle
-
-Docker stores the database at `/data/synthetic-orders.sqlite3` in the named volume
-`northstar-commerce-data`. The image runs as non-root UID/GID `10001:10001`.
-Existing host SQLite files are excluded from the image and are not imported.
-
-Stop and restart the existing container:
-
-```sh
-docker stop northstar-commerce
-docker start northstar-commerce
-```
-
-To replace the container while retaining its database:
-
-```sh
-docker stop northstar-commerce
-docker rm northstar-commerce
-```
-
-Repeat the quickstart's `docker run` command with the same named volume. Do not
-remove the volume if you want to retain its data. See [Docker documentation](docs/docker.md)
-for cleanup, volume permissions, and build details.
-
-Outside Docker, `NORTHSTAR_DATABASE_PATH` configures the database path and defaults
-to `./synthetic-orders.sqlite3`. The parent directory must already exist and be
-writable. Python dependencies are locked, but mutable upstream image tags mean
-Docker builds are not bit-for-bit reproducible.
+The database volume belongs to the PostgreSQL foundation. Keep the legacy
+SQLite source and backup for approved migration and recovery. See the
+[Docker build and lifecycle notes](docs/docker.md).
 
 ## Security limitations and scope
 
-- **`tenant_id` is untrusted metadata, not authentication, authorisation, or tenant
-  isolation.** Callers can supply any valid tenant string. Both GET endpoints can
-  expose orders regardless of tenant metadata; an order UUID is not an access control.
-- This API is not production-ready and must not be exposed to untrusted networks.
-- Keep the host binding at `127.0.0.1`. Uvicorn listens on `0.0.0.0` inside the
-  container, but the quickstart publishes it only on host loopback.
+- Each synthetic account belongs to one tenant. The API derives tenant and role
+  from its session and applies tenant predicates to every Orders operation.
+  PostgreSQL uses a shared restricted application role. A compromised API or
+  stolen application database credential can reach all tenants' rows.
+- Session state is process-local. A worker restart revokes all sessions and
+  loads account changes. Keep one worker. Sessions use a Secure, HttpOnly,
+  SameSite=Strict cookie, and mutations require origin and CSRF checks.
+- API documentation and schema metadata are anonymously accessible on the
+  loopback HTTPS origin. The deployment is scoped to synthetic single-host use.
 - Use synthetic data exclusively. Validation cannot prove that text is fictional.
   Prices are supplied by clients and are not checked against a trusted catalog.
 - Updates, deletion, payments, tax, discounts, shipping, inventory reservations,
-  and idempotency are outside the current implementation. SQLite serializes
-  writes, and concurrent inserts can shift offset-based pages.
+  and idempotency are outside the current implementation. Concurrent inserts
+  can shift offset-based pages between requests.
 
-## Verification history and documentation status
+## Verification evidence
 
-Historical learner verification reports a successful local Docker build and API
-operation, named-volume persistence across container replacement, and successful
-GitHub Actions CI for commit `efd54e6` (reported duration: 19 seconds). These are
-learner-reported historical results, not results independently reproduced during
-this README update or a guarantee about the current checkout.
+Week 3 acceptance recorded 301 backend and integration tests passed with zero
+skips and one known deprecation warning, 163 frontend tests passed, and all 46
+independent probes passed. Targeted mutation tests verified rejection of stale
+responses across identity changes. The retained rollout verified normal Chrome
+TLS, synthetic account permissions, and preservation of the import receipt and
+order baseline. See the [rollout runbook](docs/week-3-security-rollout.md).
 
 [Orders API design](docs/orders-api-design.md) records architectural rationale,
 but still says implementation awaits approval and includes a planned Docker CI
-build check. Application code already exists, and the current workflow runs
-Python tests only. That historical document has not been rewritten; use the
-implementation and current workflow as the source of truth.
+build check. Use the current implementation and workflow for PostgreSQL application and
+CI behaviour.
