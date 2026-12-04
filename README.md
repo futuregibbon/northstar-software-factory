@@ -75,6 +75,9 @@ requires PostgreSQL and a valid synthetic account manifest. See the
 [Week 3 security specification](docs/specs/week-3-authentication-and-tenant-isolation.md)
 for session lifecycle, threat model and rollout boundaries.
 
+The factory workflow is governed by
+[ADR-002: Software Factory Trust Boundaries and Separation of Duties](docs/adr-002-software-factory-trust-boundaries-and-separation-of-duties.md).
+
 ## Automated tests
 
 For tests on the host, install Python 3.13 and uv; CI currently pins uv to
