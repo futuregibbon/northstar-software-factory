@@ -1,0 +1,51 @@
+name: Claude implementer
+
+# Label an issue "claude" and Claude Code implements it on its own branch and
+# opens a PR. It runs on a throwaway GitHub runner, as the Claude GitHub App,
+# which cannot change workflow files.
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  implement:
+    if: github.event.label.name == 'claude'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write # lets the action obtain the Claude GitHub App's short-lived token
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up uv and Python (so Claude can run the tests)
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@v1.0.295
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          label_trigger: claude
+          claude_args: |
+            --model claude-sonnet-5-5
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep,Edit,Write,Bash(uv run --no-sync pytest:*),Bash(git status:*),Bash(git diff:*),Bash(gh pr create:*)"
+            --disallowedTools "Edit(acceptance/**),Write(acceptance/**),Edit(.github/**),Write(.github/**)"
+            --append-system-prompt "You are the implementer in a software factory. Implement the issue with the smallest sound change. The issue's acceptance tests are in acceptance/pending/issue_<number>/ and are read-only: you cannot change them, and CI ignores any edits to acceptance/ anyway. Make them pass by changing src/ (and add or update tests in tests/ where useful). Before finishing, run: uv run --no-sync pytest, and uv run --no-sync pytest acceptance. Then open a pull request with gh pr create, with 'Closes #<number>' in the body and a short note of what you changed and the test results."
