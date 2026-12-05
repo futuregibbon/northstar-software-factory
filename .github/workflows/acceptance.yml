@@ -1,0 +1,54 @@
+name: Acceptance
+
+# Runs the acceptance tests exactly as they are on main, against the code in
+# the pull request. A PR cannot weaken these tests to make itself pass.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the code being tested (the PR)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out the official acceptance tests (main)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .official
+          sparse-checkout: acceptance
+          persist-credentials: false
+
+      - name: Replace the PR's copy of the tests with main's copy
+        run: |
+          if [ ! -d .official/acceptance ]; then
+            echo "::error::main has no acceptance/ folder, so there is no trusted definition of done."
+            exit 1
+          fi
+          rm -rf acceptance
+          cp -R .official/acceptance acceptance
+          echo "Using acceptance tests from main at $(git -C .official rev-parse --short HEAD)"
+          rm -rf .official
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run acceptance tests
+        run: uv run --no-sync pytest acceptance
