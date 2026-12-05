@@ -50,5 +50,48 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --group dev
 
-      - name: Run acceptance tests
-        run: uv run --no-sync pytest acceptance
+      - name: Run acceptance tests (promoted, required)
+        run: uv run --no-sync pytest acceptance --ignore=acceptance/pending
+
+  acceptance-pending:
+    # Tests for features not built yet. Not required, so other PRs aren't blocked.
+    # The PR that implements an issue must turn its pending tests green.
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the code being tested (the PR)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out the official acceptance tests (main)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .official
+          sparse-checkout: acceptance
+          persist-credentials: false
+
+      - name: Replace the PR's copy of the tests with main's copy
+        run: |
+          rm -rf acceptance
+          cp -R .official/acceptance acceptance
+          rm -rf .official
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run pending acceptance tests
+        run: |
+          if [ -z "$(find acceptance/pending -name 'test_*.py' 2>/dev/null)" ]; then
+            echo "No pending acceptance tests."
+            exit 0
+          fi
+          uv run --no-sync pytest acceptance/pending -v
