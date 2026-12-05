@@ -110,13 +110,13 @@ def test_round_trip_and_persistence(client, payload, database_path, channel):
     assert order["items"] == payload["items"]
     assert response.headers["location"] == f'/orders/{order["id"]}'
     assert client.get(response.headers["location"]).json() == order
-    assert client.get("/orders").json() == {"items": [order], "limit": 20, "offset": 0}
+    assert client.get("/orders").json() == {"items": [order], "limit": 20, "offset": 0, "has_more": False}
     with TestClient(create_app(database_path)) as reopened:
         assert reopened.get(response.headers["location"]).json() == order
 
 
 def test_empty_and_missing(client):
-    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0}
+    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
     response = client.get(f"/orders/{uuid4()}")
     assert response.status_code == 404
     assert response.json() == {"detail": "Order not found"}

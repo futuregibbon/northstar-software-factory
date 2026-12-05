@@ -114,8 +114,9 @@ class PostgreSQLOrderRepository:
                     SELECT {ORDER_COLUMNS} FROM northstar.orders
                     WHERE tenant_id = %s
                     ORDER BY created_at DESC, id ASC LIMIT %s OFFSET %s
-                """, (tenant_id, page.limit, page.offset)).fetchall()
-                page.items = self._load_orders(connection, rows, tenant_id)
+                """, (tenant_id, page.limit + 1, page.offset)).fetchall()
+                page.has_more = len(rows) > page.limit
+                page.items = self._load_orders(connection, rows[: page.limit], tenant_id)
         return page
 
     @staticmethod

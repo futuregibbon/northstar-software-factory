@@ -53,9 +53,10 @@ class OrderRepository:
         with connect(self.database_path) as connection:
             rows = connection.execute(
                 "SELECT * FROM orders ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?",
-                (page.limit, page.offset),
+                (page.limit + 1, page.offset),
             ).fetchall()
-            page.items = self._load_orders(connection, rows)
+            page.has_more = len(rows) > page.limit
+            page.items = self._load_orders(connection, rows[: page.limit])
         return page
 
     @staticmethod

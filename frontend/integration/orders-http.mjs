@@ -79,7 +79,7 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
   t.after(() => { globalThis.fetch = nativeFetch })
 
   await t.test('empty database returns the default page', async () => {
-    assert.deepEqual(await listOrders(), { items: [], limit: 20, offset: 0 })
+    assert.deepEqual(await listOrders(), { items: [], limit: 20, offset: 0, has_more: false })
   })
 
   const expected = new Map()
@@ -111,6 +111,7 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
       items: fullPage.items.slice(1, 2),
       limit: 1,
       offset: 1,
+      has_more: true,
     })
   })
 
@@ -158,6 +159,7 @@ if (mode === 'legacy') {
     assert.deepEqual(await listOrders(), {
       limit: 20,
       offset: 0,
+      has_more: false,
       items: [
         {
           id: '10000000-0000-4000-8000-000000000002',
