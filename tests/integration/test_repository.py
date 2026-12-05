@@ -64,7 +64,7 @@ def test_create_get_list_and_reopen(repository, database_path, channel):
 
 def test_empty_missing_and_out_of_range_page(repository):
     assert repository.get(uuid4()) is None
-    assert repository.list().model_dump() == {"items": [], "limit": 20, "offset": 0}
+    assert repository.list().model_dump() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
     create(repository)
     assert repository.list(offset=10).items == []
 

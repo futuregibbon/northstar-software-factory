@@ -89,3 +89,4 @@ class OrderListResponse(BaseModel):
     items: list[OrderResponse]
     limit: Annotated[int, Field(strict=True, ge=1, le=100)] = 20
     offset: Annotated[int, Field(strict=True, ge=0)] = 0
+    has_more: bool = False
