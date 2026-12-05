@@ -59,7 +59,7 @@ def assert_upgraded(path, original):
 def test_fresh_initialization(tmp_path):
     path = tmp_path / "fresh.sqlite3"
     with TestClient(create_app(path)) as client:
-        assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0}
+        assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
         created = create_order(client)
         assert created["sales_channel"] == "partner"
 

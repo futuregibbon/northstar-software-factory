@@ -80,7 +80,7 @@ def payload(channel="online"):
 
 def test_postgresql_orders_contract_and_pagination(client, app_target, app_accounts):
     _, connect, _, _ = app_target
-    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0}
+    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
     missing = client.get(f"/orders/{uuid4()}")
     assert missing.status_code == 404 and missing.json() == {"detail": "Order not found"}
     for channel in ("online", "retail", "partner"):
