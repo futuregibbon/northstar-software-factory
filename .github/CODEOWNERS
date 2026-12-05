@@ -1,0 +1,5 @@
+# Changes to these paths need the code owner's approval (ruleset: require
+# code-owner review). They define how work is checked, so the implementer
+# agent must not be able to change them unseen.
+/acceptance/  @futuregibbon
+/.github/     @futuregibbon
