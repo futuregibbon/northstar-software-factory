@@ -1,5 +1,8 @@
 # Changes to these paths need the code owner's approval (ruleset: require
 # code-owner review). They define how work is checked, so the implementer
 # agent must not be able to change them unseen.
+# Default owner: every PR requests futuregibbon's review automatically.
+*             @futuregibbon
+
 /acceptance/  @futuregibbon
 /.github/     @futuregibbon
