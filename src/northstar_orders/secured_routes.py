@@ -12,7 +12,7 @@ from northstar_orders.auth import (
     COOKIE, LOGIN_BODY_BYTES, SESSION_SECONDS, Credentials, LoginLimited, Principal, Session, csrf_matches,
 )
 from northstar_orders.domain import calculate_total_minor
-from northstar_orders.models import AuthenticatedOrderCreate, OrderListResponse, OrderResponse
+from northstar_orders.models import AuthenticatedOrderCreate, OrderListResponse, OrderResponse, SalesChannel
 from northstar_orders.postgresql.orders import PostgreSQLOrderRepository
 
 router = APIRouter()
@@ -22,6 +22,7 @@ class Page(BaseModel):
     model_config = ConfigDict(extra="forbid")
     limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
+    sales_channel: SalesChannel | None = None
 
 
 def check_origin(request: Request) -> None:
@@ -128,7 +129,8 @@ def create_order(order: AuthenticatedOrderCreate, request: Request, response: Re
 
 @router.get("/orders", response_model=OrderListResponse)
 def list_orders(identity: Identity, orders: Orders, page: Annotated[Page, Query()]):
-    return orders.list(page.limit, page.offset, tenant_id=identity[0].tenant_id)
+    return orders.list(page.limit, page.offset, tenant_id=identity[0].tenant_id,
+                       sales_channel=page.sales_channel)
 
 
 @router.get("/orders/{order_id}", response_model=OrderResponse)

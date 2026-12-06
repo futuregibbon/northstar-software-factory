@@ -51,6 +51,9 @@ def test_list_orders_openapi_contract():
     }
     limit = {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}
     offset = {"type": "integer", "minimum": 0, "default": 0}
+    channel = parameters.pop("sales_channel")
+    assert {option.get("type") for option in channel["anyOf"]} == {"string", "null"}
+    assert channel["anyOf"][0]["enum"] == ["online", "retail", "partner", "unknown"]
     assert parameters == {"limit": limit, "offset": offset}
     assert "422" in operation["responses"]
     assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
@@ -218,7 +221,7 @@ def test_real_database_lock_returns_503(client, payload, database_path):
 def test_extended_locked_code_returns_503(client, monkeypatch):
     from northstar_orders.repository import OrderRepository
 
-    def locked(self, limit=20, offset=0):
+    def locked(self, limit=20, offset=0, sales_channel=None):
         error = sqlite3.OperationalError("private path and SQL")
         error.sqlite_errorcode = sqlite3.SQLITE_LOCKED | (1 << 8)
         raise error

@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from northstar_orders.auth import Authentication
 from northstar_orders.database import DatabasePath, initialize_database
 from northstar_orders.domain import calculate_total_minor
-from northstar_orders.models import OrderCreate, OrderListResponse, OrderResponse
+from northstar_orders.models import OrderCreate, OrderListResponse, OrderResponse, SalesChannel
 from northstar_orders.postgresql.orders import PostgreSQLOrderRepository
 from northstar_orders.postgresql.runtime import (
     CommitUncertain, RuntimeDatabase, Settings, StartupError, StorageError, StorageUnavailable,
@@ -107,8 +107,9 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
     @app.get("/orders", response_model=OrderListResponse)
     def list_orders(repository: Annotated[Repository, Depends(get_repository)],
                     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-                    offset: Annotated[int, Query(ge=0)] = 0):
-        return repository.list(limit=limit, offset=offset)
+                    offset: Annotated[int, Query(ge=0)] = 0,
+                    sales_channel: SalesChannel | None = None):
+        return repository.list(limit=limit, offset=offset, sales_channel=sales_channel)
 
     @app.get("/orders/{order_id}", response_model=OrderResponse)
     def get_order(order_id: UUID,
