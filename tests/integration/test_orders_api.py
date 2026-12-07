@@ -51,6 +51,9 @@ def test_list_orders_openapi_contract():
     }
     limit = {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}
     offset = {"type": "integer", "minimum": 0, "default": 0}
+    reference = parameters.pop("customer_reference")
+    assert {option.get("type") for option in reference["anyOf"]} == {"string", "null"}
+    assert reference["anyOf"][0]["maxLength"] == 100
     channel = parameters.pop("sales_channel")
     assert {option.get("type") for option in channel["anyOf"]} == {"string", "null"}
     assert channel["anyOf"][0]["enum"] == ["online", "retail", "partner", "unknown"]
@@ -221,7 +224,7 @@ def test_real_database_lock_returns_503(client, payload, database_path):
 def test_extended_locked_code_returns_503(client, monkeypatch):
     from northstar_orders.repository import OrderRepository
 
-    def locked(self, limit=20, offset=0, sales_channel=None):
+    def locked(self, limit=20, offset=0, sales_channel=None, customer_reference=None):
         error = sqlite3.OperationalError("private path and SQL")
         error.sqlite_errorcode = sqlite3.SQLITE_LOCKED | (1 << 8)
         raise error
@@ -296,3 +299,37 @@ def test_invalid_sales_channel_returns_fastapi_detail_without_writing(client, pa
     assert client.get("/orders").json()["items"] == []
     with connect(database_path) as connection:
         assert connection.execute("SELECT count(*) FROM order_items").fetchone()[0] == 0
+
+
+def test_customer_reference_filter(client, payload):
+    """Exact, case-sensitive match; ANDs with sales_channel; filters before paging."""
+    orders = [("ACME-001", "partner"), ("ACME-001", "online"), ("acme-001", "partner"),
+              ("ACME-001", "partner"), ("BETA-002", "partner"), ("ACME-001", "retail")]
+    for reference, channel in orders:
+        assert client.post("/orders", json={**payload, "customer_reference": reference,
+                                             "sales_channel": channel}).status_code == 201
+
+    def listed(**params):
+        response = client.get("/orders", params=params)
+        assert response.status_code == 200
+        return response.json()
+
+    acme = listed(customer_reference="ACME-001")["items"]
+    assert len(acme) == 4 and {o["customer_reference"] for o in acme} == {"ACME-001"}
+    assert len(listed(customer_reference="  ACME-001 ")["items"]) == 4  # trimmed like on create
+    assert len(listed(customer_reference="acme-001")["items"]) == 1  # case-sensitive
+    assert listed(customer_reference="NOBODY")["items"] == []
+
+    both = listed(customer_reference="ACME-001", sales_channel="partner")["items"]
+    assert len(both) == 2
+    assert {(o["customer_reference"], o["sales_channel"]) for o in both} == {("ACME-001", "partner")}
+
+    first = listed(customer_reference="ACME-001", limit=3)
+    assert len(first["items"]) == 3 and first["has_more"] is True
+    last = listed(customer_reference="ACME-001", limit=3, offset=3)
+    assert len(last["items"]) == 1 and last["has_more"] is False
+
+
+@pytest.mark.parametrize("reference", ["", "   ", "x" * 101, "bad\x00ref"])
+def test_invalid_customer_reference_filter(client, reference):
+    assert client.get("/orders", params={"customer_reference": reference}).status_code == 422
