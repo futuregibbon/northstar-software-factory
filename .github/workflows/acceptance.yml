@@ -14,6 +14,11 @@ permissions:
 jobs:
   acceptance:
     runs-on: ubuntu-latest
+    env:
+      # Exam tests can reach real PostgreSQL in Docker, and a skip is a failure.
+      NORTHSTAR_STAGE2_DOCKER_TESTS: "1"
+      NORTHSTAR_TEST_DOCKER_HOST: unix:///var/run/docker.sock
+      NORTHSTAR_ACCEPTANCE_NO_SKIPS: "1"
 
     steps:
       - name: Check out the code being tested (the PR)
@@ -50,6 +55,9 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --group dev
 
+      - name: Prepare the PostgreSQL image
+        run: docker --host "$NORTHSTAR_TEST_DOCKER_HOST" pull postgres:17.12-bookworm
+
       - name: Run acceptance tests (promoted, required)
         run: uv run --no-sync pytest acceptance --ignore=acceptance/pending
 
@@ -57,6 +65,11 @@ jobs:
     # Tests for features not built yet. Not required, so other PRs aren't blocked.
     # The PR that implements an issue must turn its pending tests green.
     runs-on: ubuntu-latest
+    env:
+      # Exam tests can reach real PostgreSQL in Docker, and a skip is a failure.
+      NORTHSTAR_STAGE2_DOCKER_TESTS: "1"
+      NORTHSTAR_TEST_DOCKER_HOST: unix:///var/run/docker.sock
+      NORTHSTAR_ACCEPTANCE_NO_SKIPS: "1"
 
     steps:
       - name: Check out the code being tested (the PR)
@@ -87,6 +100,9 @@ jobs:
 
       - name: Install locked dependencies
         run: uv sync --locked --group dev
+
+      - name: Prepare the PostgreSQL image
+        run: docker --host "$NORTHSTAR_TEST_DOCKER_HOST" pull postgres:17.12-bookworm
 
       - name: Run pending acceptance tests
         run: |
