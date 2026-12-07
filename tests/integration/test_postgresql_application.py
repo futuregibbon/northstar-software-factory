@@ -336,3 +336,24 @@ def test_live_frontend_postgresql(app_target, app_accounts, tmp_path, legacy):
     path, accounts = app_accounts
     runner["run_suite"](tmp_path, lambda: None, legacy=legacy, pg_environment=settings,
                         account_file=path, credentials=accounts["legacy" if legacy else "http"])
+
+
+def test_postgresql_sales_channel_filter(client, app_accounts):
+    for channel in ("partner", "online", "partner", "retail", "partner"):
+        assert client.post("/orders", json=payload(channel)).status_code == 201
+    with authenticated_client(app_accounts[1]["http"]) as other:
+        assert other.post("/orders", json=payload("partner")).status_code == 201
+        assert other.post("/orders", json=payload("retail")).status_code == 201
+        other_ids = {item["id"] for item in other.get("/orders").json()["items"]}
+    everything = client.get("/orders").json()
+    assert len(everything["items"]) == 5
+    page = client.get("/orders?sales_channel=partner&limit=2").json()
+    assert len(page["items"]) == 2 and page["has_more"] is True
+    assert {item["sales_channel"] for item in page["items"]} == {"partner"}
+    last = client.get("/orders?sales_channel=partner&limit=2&offset=2").json()
+    assert len(last["items"]) == 1 and last["has_more"] is False
+    assert client.get("/orders?sales_channel=unknown").json()["items"] == []
+    for channel in ("online", "retail", "partner"):
+        ids = {item["id"] for item in client.get(f"/orders?sales_channel={channel}").json()["items"]}
+        assert ids and not ids & other_ids
+    assert client.get("/orders?sales_channel=bogus").status_code == 422
