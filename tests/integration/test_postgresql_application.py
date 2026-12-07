@@ -373,5 +373,6 @@ def test_postgresql_customer_reference_filter(client, app_accounts):
     assert len(both) == 2
     page = client.get("/orders?customer_reference=ACME-001&limit=2").json()
     assert len(page["items"]) == 2 and page["has_more"] is True
-    assert client.get("/orders?customer_reference=acme-001").json()["items"][0]["customer_reference"] == "acme-001"
+    lower = client.get("/orders?customer_reference=acme-001").json()["items"]
+    assert [o["customer_reference"] for o in lower] == ["acme-001"]  # case-sensitive
     assert client.get("/orders", params={"customer_reference": "x" * 101}).status_code == 422
