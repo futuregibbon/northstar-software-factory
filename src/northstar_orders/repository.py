@@ -48,14 +48,17 @@ class OrderRepository:
             return self._load_orders(connection, [row])[0]
 
     def list(self, limit: int = 20, offset: int = 0,
-             sales_channel: str | None = None) -> OrderListResponse:
+             sales_channel: str | None = None,
+             customer_reference: str | None = None) -> OrderListResponse:
         # Reuse the public bounds, including strict integer validation.
         page = OrderListResponse(items=[], limit=limit, offset=offset)
         with connect(self.database_path) as connection:
             rows = connection.execute(
                 """SELECT * FROM orders WHERE (? IS NULL OR sales_channel = ?)
+                   AND (? IS NULL OR customer_reference = ?)
                    ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?""",
-                (sales_channel, sales_channel, page.limit + 1, page.offset),
+                (sales_channel, sales_channel, customer_reference, customer_reference,
+                 page.limit + 1, page.offset),
             ).fetchall()
             page.has_more = len(rows) > page.limit
             page.items = self._load_orders(connection, rows[: page.limit])

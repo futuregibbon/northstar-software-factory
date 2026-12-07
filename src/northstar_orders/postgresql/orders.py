@@ -107,15 +107,18 @@ class PostgreSQLOrderRepository:
             return orders[0] if orders else None
 
     def list(self, limit: int = 20, offset: int = 0, *, tenant_id: str,
-             sales_channel: str | None = None) -> OrderListResponse:
+             sales_channel: str | None = None,
+             customer_reference: str | None = None) -> OrderListResponse:
         page = OrderListResponse(items=[], limit=limit, offset=offset)
         with self.database.operation() as connection:
             if offset <= 2**63 - 1:
                 rows = connection.execute(f"""
                     SELECT {ORDER_COLUMNS} FROM northstar.orders
                     WHERE tenant_id = %s AND (%s::text IS NULL OR sales_channel = %s::text)
+                    AND (%s::text IS NULL OR customer_reference = %s::text)
                     ORDER BY created_at DESC, id ASC LIMIT %s OFFSET %s
-                """, (tenant_id, sales_channel, sales_channel, page.limit + 1, page.offset)).fetchall()
+                """, (tenant_id, sales_channel, sales_channel, customer_reference, customer_reference,
+                      page.limit + 1, page.offset)).fetchall()
                 page.has_more = len(rows) > page.limit
                 page.items = self._load_orders(connection, rows[: page.limit], tenant_id)
         return page

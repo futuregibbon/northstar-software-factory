@@ -69,9 +69,9 @@ def client(app_target, app_accounts):
         yield client
 
 
-def payload(channel="online"):
+def payload(channel="online", reference="synthetic-reference"):
     return {
-        "customer_reference": "synthetic-reference",
+        "customer_reference": reference,
         "currency": "GBP", "sales_channel": channel,
         "items": [{"sku": "SKU-Z", "quantity": 2, "unit_price_minor": 125},
                   {"sku": "SKU-A", "quantity": 1, "unit_price_minor": 25}],
@@ -357,3 +357,22 @@ def test_postgresql_sales_channel_filter(client, app_accounts):
         ids = {item["id"] for item in client.get(f"/orders?sales_channel={channel}").json()["items"]}
         assert ids and not ids & other_ids
     assert client.get("/orders?sales_channel=bogus").status_code == 422
+
+
+def test_postgresql_customer_reference_filter(client, app_accounts):
+    for reference, channel in (("ACME-001", "partner"), ("ACME-001", "online"),
+                               ("acme-001", "partner"), ("ACME-001", "partner"), ("BETA-002", "partner")):
+        assert client.post("/orders", json=payload(channel, reference)).status_code == 201
+    with authenticated_client(app_accounts[1]["http"]) as other:
+        assert other.post("/orders", json=payload("partner", "ACME-001")).status_code == 201
+        other_ids = {item["id"] for item in other.get("/orders").json()["items"]}
+    acme = client.get("/orders?customer_reference=ACME-001").json()["items"]
+    assert len(acme) == 3 and {o["customer_reference"] for o in acme} == {"ACME-001"}
+    assert not {o["id"] for o in acme} & other_ids  # same reference, other tenant: never returned
+    both = client.get("/orders?customer_reference=ACME-001&sales_channel=partner").json()["items"]
+    assert len(both) == 2
+    page = client.get("/orders?customer_reference=ACME-001&limit=2").json()
+    assert len(page["items"]) == 2 and page["has_more"] is True
+    lower = client.get("/orders?customer_reference=acme-001").json()["items"]
+    assert [o["customer_reference"] for o in lower] == ["acme-001"]  # case-sensitive
+    assert client.get("/orders", params={"customer_reference": "x" * 101}).status_code == 422
