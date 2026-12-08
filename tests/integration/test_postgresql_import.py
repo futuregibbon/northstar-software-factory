@@ -213,7 +213,7 @@ def test_import_refuses_unexpected_destination(isolated_pg, source, tmp_path):
         assert migrate.apply_migrations(db, stage2) == [1]
         with pytest.raises(migrate.MigrationError, match="requires all"):
             _import(db, snapshot, database=database, target_id=target_id)
-        assert migrate.apply_migrations(db) == [2, 3, 4]
+        assert migrate.apply_migrations(db) == [2, 3, 4, 5]
         with pytest.raises(migrate.MigrationError, match="target ID differs"):
             _import(db, snapshot, database=database, target_id=target_id)
         target_id = _target(db)
