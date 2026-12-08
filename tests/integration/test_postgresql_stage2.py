@@ -223,9 +223,9 @@ def test_schema_repeatability_and_constraints(isolated_pg, migration_module):
 
     connect, _, _ = isolated_pg
     with connect("northstar_migrator") as db:
-        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5, 6]
         before = db.execute(f"SELECT * FROM {HISTORY}").fetchall()
-        assert len(before) == 5
+        assert len(before) == 6
         assert migration_module.apply_migrations(db) == []
         assert db.execute(f"SELECT * FROM {HISTORY}").fetchall() == before
         order_id = uuid4()
@@ -300,7 +300,7 @@ def test_concurrent_migrations(isolated_pg, migration_module):
                 sleep(0.05)
             assert waiting == 2
             assert holder.execute("SELECT to_regclass(%s)", (HISTORY,)).fetchone() == (None,)
-        assert sorted(runner.result(timeout=15) for runner in runners) == [[], [1, 2, 3, 4, 5]]
+        assert sorted(runner.result(timeout=15) for runner in runners) == [[], [1, 2, 3, 4, 5, 6]]
 
 
 def test_migration_lock_timeout_leaves_schema_unchanged(isolated_pg, migration_module):
@@ -315,7 +315,7 @@ def test_migration_lock_timeout_leaves_schema_unchanged(isolated_pg, migration_m
                 migration_module.apply_migrations(runner)
             assert runner.execute(migration_module.CATALOG).fetchone() == before
             assert runner.execute("SELECT to_regclass(%s)", (HISTORY,)).fetchone() == (None,)
-        assert migration_module.apply_migrations(runner) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(runner) == [1, 2, 3, 4, 5, 6]
 
 
 def test_failed_batch_rolls_back_and_can_retry(isolated_pg, migration_module, tmp_path):
@@ -324,7 +324,7 @@ def test_failed_batch_rolls_back_and_can_retry(isolated_pg, migration_module, tm
     connect, _, _ = isolated_pg
     directory = tmp_path / "migrations"
     shutil.copytree(migration_module.MIGRATIONS, directory)
-    bad = directory / "0006_failure.sql"
+    bad = directory / "0007_failure.sql"
     with connect("northstar_migrator") as db:
         for failure, error in [
             ("SELECT 1 / 0;", errors.DivisionByZero),
@@ -337,7 +337,7 @@ def test_failed_batch_rolls_back_and_can_retry(isolated_pg, migration_module, tm
                 "SELECT to_regclass(%s), to_regclass(%s), to_regclass('northstar.partial')",
                 (ORDERS, HISTORY),
             ).fetchone() == (None, None, None)
-        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5, 6]
 
 
 def test_rejects_unexpected_and_modified_state(isolated_pg, migration_module, tmp_path):
@@ -348,7 +348,7 @@ def test_rejects_unexpected_and_modified_state(isolated_pg, migration_module, tm
             migration_module.apply_migrations(db)
         assert db.execute("SELECT to_regclass(%s)", (HISTORY,)).fetchone() == (None,)
         db.execute("DROP TABLE northstar.unexpected")
-        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5, 6]
 
         directory = tmp_path / "changed"
         shutil.copytree(migration_module.MIGRATIONS, directory)
@@ -388,7 +388,7 @@ def test_rejects_access_drift_before_and_after_baseline(isolated_pg, migration_m
             assert db.execute(
                 "SELECT to_regclass(%s), to_regclass(%s)", (ORDERS, HISTORY),
             ).fetchone() == (None, None)
-        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5, 6]
         before = db.execute(f"SELECT * FROM {HISTORY}").fetchall()
         change, reverse, _ = changes[-1]
         admin(change + ";")
@@ -417,7 +417,7 @@ def test_administrative_refusals(isolated_pg, migration_module):
         with pytest.raises(migration_module.MigrationError, match="Expected the Northstar migration login"):
             migration_module.apply_migrations(db)
     with connect("northstar_migrator") as db:
-        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(db) == [1, 2, 3, 4, 5, 6]
 
 
 def test_permissions_and_maintenance_lifecycle(isolated_pg, migration_module):
@@ -437,7 +437,7 @@ def test_permissions_and_maintenance_lifecycle(isolated_pg, migration_module):
           AND rolvaliduntil > now() AND rolvaliduntil <= now() + interval '15 minutes';
     """, "-At").strip() == "2"
     with connect("northstar_migrator") as migrator:
-        assert migration_module.apply_migrations(migrator) == [1, 2, 3, 4, 5]
+        assert migration_module.apply_migrations(migrator) == [1, 2, 3, 4, 5, 6]
         inventory = admin((OPS / "inventory.sql").read_text(), "-At")
         assert f"northstar_app|{UNRELATED}|CONNECT|f" in inventory.splitlines()
         assert "northstar_app|northstar|orders|INSERT|t" in inventory.splitlines()
