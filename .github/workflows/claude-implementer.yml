@@ -59,6 +59,7 @@ jobs:
         run: docker --host "$NORTHSTAR_TEST_DOCKER_HOST" pull postgres:17.12-bookworm
 
       - name: Run Claude Code
+        id: claude
         uses: anthropics/claude-code-action@v1.0.295
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -69,3 +70,31 @@ jobs:
             --allowedTools "Read,Glob,Grep,Edit,Write,Bash(uv run --no-sync pytest:*),Bash(./scripts/verify.sh),Bash(git status:*),Bash(git diff:*),Bash(gh pr create:*)"
             --disallowedTools "Edit(acceptance/**),Write(acceptance/**),Edit(.github/**),Write(.github/**)"
             --append-system-prompt "You are the implementer in a software factory. Implement the issue with the smallest sound change. The issue's acceptance tests are in acceptance/pending/issue_<number>/ and are read-only: you cannot change them, and CI ignores any edits to acceptance/ anyway. Make them pass by changing src/ (and add or update tests in tests/ where useful). Before finishing, run ./scripts/verify.sh: it runs the same checks as CI, including the PostgreSQL acceptance tests, and must end with 'All checks passed.' Fix any failure, including existing tests or frontend tests whose expectations your change legitimately alters. Then open a pull request with gh pr create, with 'Closes #<number>' in the body and a short note of what you changed and the verify.sh result."
+
+      # Keep the agent's transcript so a failed or empty run can be diagnosed.
+      # Not show_full_output: that prints every tool result into public logs.
+      - name: Keep the agent transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: implementer-transcript-issue-${{ github.event.issue.number }}
+          path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 7
+
+      # The agent exiting cleanly is not the outcome; an open PR is. Without
+      # this check, an agent that gives up early leaves a green run behind.
+      - name: Check that a pull request was opened
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.claude.outputs.branch_name }}
+        run: |
+          if [ -z "$BRANCH" ]; then
+            echo "::error::The agent reported no branch, so no pull request was opened."
+            exit 1
+          fi
+          count=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq length)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No open pull request from $BRANCH. The agent finished without delivering."
+            exit 1
+          fi
+          echo "Pull request open from $BRANCH."
