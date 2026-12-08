@@ -15,6 +15,13 @@ jobs:
     if: github.event.label.name == 'claude'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Same as the Acceptance workflow: the agent's test runs reach real
+      # PostgreSQL in Docker, and a skipped exam test counts as a failure.
+      # The agent gets no docker command; only the test harness uses Docker.
+      NORTHSTAR_STAGE2_DOCKER_TESTS: "1"
+      NORTHSTAR_TEST_DOCKER_HOST: unix:///var/run/docker.sock
+      NORTHSTAR_ACCEPTANCE_NO_SKIPS: "1"
     permissions:
       contents: write
       pull-requests: write
@@ -48,6 +55,9 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Prepare the PostgreSQL image
+        run: docker --host "$NORTHSTAR_TEST_DOCKER_HOST" pull postgres:17.12-bookworm
+
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1.0.295
         with:
@@ -58,4 +68,4 @@ jobs:
             --max-turns 40
             --allowedTools "Read,Glob,Grep,Edit,Write,Bash(uv run --no-sync pytest:*),Bash(./scripts/verify.sh),Bash(git status:*),Bash(git diff:*),Bash(gh pr create:*)"
             --disallowedTools "Edit(acceptance/**),Write(acceptance/**),Edit(.github/**),Write(.github/**)"
-            --append-system-prompt "You are the implementer in a software factory. Implement the issue with the smallest sound change. The issue's acceptance tests are in acceptance/pending/issue_<number>/ and are read-only: you cannot change them, and CI ignores any edits to acceptance/ anyway. Make them pass by changing src/ (and add or update tests in tests/ where useful). Before finishing, run ./scripts/verify.sh: it runs the same checks as CI (except PostgreSQL) and must end with 'All checks passed.' Fix any failure, including existing tests or frontend tests whose expectations your change legitimately alters. Then open a pull request with gh pr create, with 'Closes #<number>' in the body and a short note of what you changed and the verify.sh result."
+            --append-system-prompt "You are the implementer in a software factory. Implement the issue with the smallest sound change. The issue's acceptance tests are in acceptance/pending/issue_<number>/ and are read-only: you cannot change them, and CI ignores any edits to acceptance/ anyway. Make them pass by changing src/ (and add or update tests in tests/ where useful). Before finishing, run ./scripts/verify.sh: it runs the same checks as CI, including the PostgreSQL acceptance tests, and must end with 'All checks passed.' Fix any failure, including existing tests or frontend tests whose expectations your change legitimately alters. Then open a pull request with gh pr create, with 'Closes #<number>' in the body and a short note of what you changed and the verify.sh result."
