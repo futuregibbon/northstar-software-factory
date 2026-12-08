@@ -92,6 +92,10 @@ class PostgreSQLOrderRepository:
                         VALUES (%s, %s, %s, %s, %s)
                     """, [(result.id, position, item.sku, item.quantity, item.unit_price_minor)
                           for position, item in enumerate(result.items)])
+                connection.execute(
+                    "INSERT INTO northstar.outbox (order_id, event_type) VALUES (%s, 'order_created')",
+                    (result.id,),
+                )
         except CommitUncertain as error:
             error.order_id = result.id
             raise
