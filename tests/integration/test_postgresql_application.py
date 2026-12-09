@@ -168,7 +168,7 @@ def test_runtime_least_privilege(client):
     database = client.app.state.repository.database
     with database.operation() as db:
         assert db.execute("SELECT schema_revision FROM northstar.runtime_contract").fetchone() == {
-            "schema_revision": 1,
+            "schema_revision": 2,
         }
     with database._connect() as db:
         for statement in (
