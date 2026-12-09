@@ -13,7 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 APP_ROLE = "northstar_app"
-SCHEMA_REVISION = 1
+SCHEMA_REVISION = 2
 CONNECTION_LIMIT = 4
 ADMISSION_TIMEOUT = 0.25
 CONNECT_TIMEOUT = 3
