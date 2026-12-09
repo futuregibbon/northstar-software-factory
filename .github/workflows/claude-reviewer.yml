@@ -3,6 +3,8 @@ name: Claude reviewer
 # A second, independent Claude reviews each PR the implementer opens. It sees
 # the diff and the issue, not the implementer's reasoning, and can only read and
 # comment. Advisory: it is not a required check. A human still approves.
+# It runs only after the required checks pass: deterministic gates first, so
+# no model is paid to review code the tests already reject.
 
 on:
   pull_request:
@@ -25,9 +27,24 @@ jobs:
       contents: read
       pull-requests: write
       issues: read
+      checks: read
+      statuses: read
       id-token: write # lets the action obtain the Claude GitHub App's short-lived token
 
     steps:
+      - name: Wait for the required checks to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          # The test workflows start alongside this one; let their checks register.
+          sleep 30
+          # Only required checks (this reviewer is not one), so it never waits on itself.
+          if ! gh pr checks "$PR" -R "$GITHUB_REPOSITORY" --required --watch --fail-fast --interval 20; then
+            echo "::error::Required checks did not pass, so no AI review was run (no model cost)."
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v7
         with:
