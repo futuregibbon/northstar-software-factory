@@ -74,6 +74,25 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
         logger.warning("Legacy order storage failure (SQLite code %s)", code)
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
+    @app.get("/healthz", include_in_schema=False)
+    def liveness():
+        return {"status": "ok"}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readiness(request: Request):
+        database = getattr(getattr(request.app.state, "repository", None), "database", None)
+        if database is None:
+            if database_path is None:
+                return JSONResponse(status_code=503, content={"status": "unavailable"})
+            return {"status": "ready"}
+        try:
+            with database.operation() as connection:
+                connection.execute("SELECT 1")
+        except Exception:
+            logger.warning("Readiness check failed")
+            return JSONResponse(status_code=503, content={"status": "unavailable"})
+        return {"status": "ready"}
+
     if database_path is None:
         @app.middleware("http")
         async def secure_orders(request: Request, call_next):
