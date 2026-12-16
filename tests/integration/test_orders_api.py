@@ -57,6 +57,8 @@ def test_list_orders_openapi_contract():
     channel = parameters.pop("sales_channel")
     assert {option.get("type") for option in channel["anyOf"]} == {"string", "null"}
     assert channel["anyOf"][0]["enum"] == ["online", "retail", "partner", "unknown"]
+    cursor = parameters.pop("cursor", None)  # keyset paging exists on the PostgreSQL path only
+    assert cursor is None or {option.get("type") for option in cursor["anyOf"]} == {"string", "null"}
     assert parameters == {"limit": limit, "offset": offset}
     assert "422" in operation["responses"]
     assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
@@ -116,13 +118,13 @@ def test_round_trip_and_persistence(client, payload, database_path, channel):
     assert order["items"] == payload["items"]
     assert response.headers["location"] == f'/orders/{order["id"]}'
     assert client.get(response.headers["location"]).json() == order
-    assert client.get("/orders").json() == {"items": [order], "limit": 20, "offset": 0, "has_more": False}
+    assert client.get("/orders").json() == {"items": [order], "limit": 20, "offset": 0, "has_more": False, "next_cursor": None}
     with TestClient(create_app(database_path)) as reopened:
         assert reopened.get(response.headers["location"]).json() == order
 
 
 def test_empty_and_missing(client):
-    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
+    assert client.get("/orders").json() == {"items": [], "limit": 20, "offset": 0, "has_more": False, "next_cursor": None}
     response = client.get(f"/orders/{uuid4()}")
     assert response.status_code == 404
     assert response.json() == {"detail": "Order not found"}

@@ -79,7 +79,7 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
   t.after(() => { globalThis.fetch = nativeFetch })
 
   await t.test('empty database returns the default page', async () => {
-    assert.deepEqual(await listOrders(), { items: [], limit: 20, offset: 0, has_more: false })
+    assert.deepEqual(await listOrders(), { items: [], limit: 20, offset: 0, has_more: false, next_cursor: null })
   })
 
   const expected = new Map()
@@ -107,11 +107,15 @@ if (mode === 'fresh') test('production Orders clients use the real Orders API ov
 
   await t.test('explicit limit and offset select the expected record', async () => {
     assert.ok(fullPage, 'populated page is required for the pagination check')
-    assert.deepEqual(await listOrders({ limit: 1, offset: 1 }), {
+    const page = await listOrders({ limit: 1, offset: 1 })
+    // Keyset cursors exist on the PostgreSQL path only; the SQLite path reports null.
+    assert.ok(page.next_cursor === null || typeof page.next_cursor === 'string')
+    assert.deepEqual({ ...page, next_cursor: null }, {
       items: fullPage.items.slice(1, 2),
       limit: 1,
       offset: 1,
       has_more: true,
+      next_cursor: null,
     })
   })
 
@@ -160,6 +164,7 @@ if (mode === 'legacy') {
       limit: 20,
       offset: 0,
       has_more: false,
+      next_cursor: null,
       items: [
         {
           id: '10000000-0000-4000-8000-000000000002',

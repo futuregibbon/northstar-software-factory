@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from northstar_orders.cursors import decode_cursor, encode_cursor
 from northstar_orders.models import AuthenticatedOrderCreate, OrderListResponse, OrderResponse
 from northstar_orders.postgresql.runtime import CommitUncertain, RuntimeDatabase, StorageError
 
@@ -112,7 +113,8 @@ class PostgreSQLOrderRepository:
 
     def list(self, limit: int = 20, offset: int = 0, *, tenant_id: str,
              sales_channel: str | None = None,
-             customer_reference: str | None = None) -> OrderListResponse:
+             customer_reference: str | None = None, cursor: str | None = None) -> OrderListResponse:
+        after = decode_cursor(tenant_id, cursor) if cursor is not None else None
         page = OrderListResponse(items=[], limit=limit, offset=offset)
         with self.database.operation() as connection:
             if offset <= 2**63 - 1:
@@ -120,11 +122,17 @@ class PostgreSQLOrderRepository:
                     SELECT {ORDER_COLUMNS} FROM northstar.orders
                     WHERE tenant_id = %s AND (%s::text IS NULL OR sales_channel = %s::text)
                     AND (%s::text IS NULL OR customer_reference = %s::text)
+                    AND (%s::timestamptz IS NULL OR created_at < %s::timestamptz
+                         OR (created_at = %s::timestamptz AND id > %s::uuid))
                     ORDER BY created_at DESC, id ASC LIMIT %s OFFSET %s
                 """, (tenant_id, sales_channel, sales_channel, customer_reference, customer_reference,
+                      after and after[0], after and after[0], after and after[0], after and after[1],
                       page.limit + 1, page.offset)).fetchall()
                 page.has_more = len(rows) > page.limit
                 page.items = self._load_orders(connection, rows[: page.limit], tenant_id)
+                if page.has_more:
+                    last = page.items[-1]
+                    page.next_cursor = encode_cursor(tenant_id, last.created_at, last.id)
         return page
 
     @staticmethod
