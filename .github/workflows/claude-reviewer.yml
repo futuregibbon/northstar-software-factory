@@ -144,6 +144,12 @@ jobs:
     env:
       # Same test setup as the implementer workflow.
       NORTHSTAR_STAGE2_DOCKER_TESTS: "1"
+      # Headless runs end when the agent's turn ends, so a command moved to the
+      # background never reports back. Keep long commands (verify.sh) in the
+      # foreground: no background tasks, and a Bash timeout above verify.sh's runtime.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+      BASH_DEFAULT_TIMEOUT_MS: "900000"
+      BASH_MAX_TIMEOUT_MS: "900000"
       NORTHSTAR_TEST_DOCKER_HOST: unix:///var/run/docker.sock
       NORTHSTAR_ACCEPTANCE_NO_SKIPS: "1"
       PR: ${{ needs.review.outputs.pr }}
