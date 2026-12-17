@@ -23,8 +23,9 @@ COLUMN_TYPES = {
 
 
 class PostgreSQLOrderRepository:
-    def __init__(self, database: RuntimeDatabase):
+    def __init__(self, database: RuntimeDatabase, cursor_key: bytes):
         self.database = database
+        self.cursor_key = cursor_key
 
     def check_startup(self) -> None:
         with self.database.operation() as connection:
@@ -114,7 +115,7 @@ class PostgreSQLOrderRepository:
     def list(self, limit: int = 20, offset: int = 0, *, tenant_id: str,
              sales_channel: str | None = None,
              customer_reference: str | None = None, cursor: str | None = None) -> OrderListResponse:
-        after = decode_cursor(tenant_id, cursor) if cursor is not None else None
+        after = decode_cursor(self.cursor_key, tenant_id, cursor) if cursor is not None else None
         page = OrderListResponse(items=[], limit=limit, offset=offset)
         with self.database.operation() as connection:
             if offset <= 2**63 - 1:
@@ -132,7 +133,7 @@ class PostgreSQLOrderRepository:
                 page.items = self._load_orders(connection, rows[: page.limit], tenant_id)
                 if page.has_more:
                     last = page.items[-1]
-                    page.next_cursor = encode_cursor(tenant_id, last.created_at, last.id)
+                    page.next_cursor = encode_cursor(self.cursor_key, tenant_id, last.created_at, last.id)
         return page
 
     @staticmethod

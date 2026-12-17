@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from northstar_orders.auth import Authentication
+from northstar_orders.cursors import load_cursor_key
 from northstar_orders.database import DatabasePath, initialize_database
 from northstar_orders.domain import calculate_total_minor
 from northstar_orders.models import OrderCreate, OrderListResponse, OrderResponse, Reference, SalesChannel
@@ -32,7 +33,11 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
         if database_path is not None:
             initialize_database(database_path)
             return OrderRepository(database_path)
-        repository = PostgreSQLOrderRepository(RuntimeDatabase(Settings.from_environment()))
+        try:
+            cursor_key = load_cursor_key()
+        except ValueError as error:
+            raise StartupError(str(error)) from None
+        repository = PostgreSQLOrderRepository(RuntimeDatabase(Settings.from_environment()), cursor_key)
         try:
             repository.check_startup()
         except StorageError as error:
