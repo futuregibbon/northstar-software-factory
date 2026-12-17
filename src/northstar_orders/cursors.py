@@ -24,6 +24,11 @@ def load_cursor_key() -> bytes:
     return value.encode()
 
 
+def key_fingerprint(key: bytes) -> str:
+    """Short identifier operators can compare across replicas' startup logs."""
+    return key[:8].decode()
+
+
 def _mac(key: bytes, tenant_id: str, payload: bytes) -> bytes:
     return hmac_new(key, tenant_id.encode() + b"\0" + payload, "sha256").digest()[:MAC_BYTES]
 
