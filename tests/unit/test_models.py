@@ -120,7 +120,7 @@ def test_response_and_list(response_payload):
     assert order.total_minor == 2500
     assert OrderResponse.model_validate_json(order.model_dump_json()) == order
     assert OrderListResponse(items=[order]).items == [order]
-    assert OrderListResponse(items=[]).model_dump() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
+    assert OrderListResponse(items=[]).model_dump() == {"items": [], "limit": 20, "offset": 0, "has_more": False, "next_cursor": None}
 
 
 @pytest.mark.parametrize("field", ["id", "total_minor", "created_at", "sales_channel"])

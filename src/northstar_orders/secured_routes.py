@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from northstar_orders.auth import (
     COOKIE, LOGIN_BODY_BYTES, SESSION_SECONDS, Credentials, LoginLimited, Principal, Session, csrf_matches,
 )
+from northstar_orders.cursors import InvalidCursor
 from northstar_orders.domain import calculate_total_minor
 from northstar_orders.models import AuthenticatedOrderCreate, OrderListResponse, OrderResponse, Reference, SalesChannel
 from northstar_orders.postgresql.orders import PostgreSQLOrderRepository
@@ -24,6 +25,7 @@ class Page(BaseModel):
     offset: int = Field(default=0, ge=0)
     sales_channel: SalesChannel | None = None
     customer_reference: Reference | None = None
+    cursor: str | None = None
 
 
 def check_origin(request: Request) -> None:
@@ -130,8 +132,14 @@ def create_order(order: AuthenticatedOrderCreate, request: Request, response: Re
 
 @router.get("/orders", response_model=OrderListResponse)
 def list_orders(identity: Identity, orders: Orders, page: Annotated[Page, Query()]):
-    return orders.list(page.limit, page.offset, tenant_id=identity[0].tenant_id,
-                       sales_channel=page.sales_channel, customer_reference=page.customer_reference)
+    if page.cursor is not None and page.offset:
+        raise HTTPException(400, "cursor cannot be combined with offset")
+    try:
+        return orders.list(page.limit, page.offset, tenant_id=identity[0].tenant_id,
+                           sales_channel=page.sales_channel, customer_reference=page.customer_reference,
+                           cursor=page.cursor)
+    except InvalidCursor:
+        raise HTTPException(400, "Invalid cursor") from None
 
 
 @router.get("/orders/{order_id}", response_model=OrderResponse)
