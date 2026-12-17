@@ -102,6 +102,7 @@ def run_suite(directory, check_interruption, *, legacy=False, pg_environment=Non
         entrypoint = ["frontend.integration.run_orders:sqlite_test_app", "--factory"]
     else:
         env.update(pg_environment)
+        env["NORTHSTAR_CURSOR_KEY"] = "synthetic-http-test-cursor-key-0123456789"
         if account_file is None or credentials is None:
             raise ValueError("PostgreSQL HTTP tests require isolated authentication fixtures")
         key, certificate = issue_test_certificate(directory)

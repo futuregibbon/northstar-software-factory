@@ -244,7 +244,8 @@ def test_browser_https_identity_transition(app_target, security_accounts, tmp_pa
 
     browser = os.environ.get("NORTHSTAR_TEST_BROWSER")
     assert browser and Path(browser).is_file(), "Set NORTHSTAR_TEST_BROWSER to installed Chrome or Chromium"
-    base_env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}
+    base_env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"],
+                "NORTHSTAR_CURSOR_KEY": os.environ["NORTHSTAR_CURSOR_KEY"]}
     dist = tmp_path / "dist"
     subprocess.run(["node", str(root / "frontend/node_modules/vite/bin/vite.js"),
                     "build", "--outDir", str(dist)], cwd=root / "frontend", env=base_env,

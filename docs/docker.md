@@ -42,9 +42,18 @@ disabled for credential handling.
   umask 077
   password=$(openssl rand -hex 32) || exit 1
   test -n "$password" || exit 1
-  printf 'POSTGRES_PASSWORD=%s\n' "$password" > .env.postgres
+  cursor_key=$(openssl rand -hex 32) || exit 1
+  test -n "$cursor_key" || exit 1
+  printf 'POSTGRES_PASSWORD=%s\nNORTHSTAR_CURSOR_KEY=%s\n' "$password" "$cursor_key" > .env.postgres
 )
 ```
+
+`NORTHSTAR_CURSOR_KEY` signs the pagination cursors returned by `GET /orders`.
+The PostgreSQL-mode app refuses to start unless it is set to at least 32
+characters, and every instance (restart or replica) must share the same value.
+Export it to the app (for example `set -a; . ./.env.postgres; set +a`) before
+starting it. If `.env.postgres` already exists, append a line
+`NORTHSTAR_CURSOR_KEY=$(openssl rand -hex 32)` without printing it.
 
 If the file already exists, retain its credentials. Verify the file and Git
 exclusion without printing its contents. The mode should be `600`, the ignore
