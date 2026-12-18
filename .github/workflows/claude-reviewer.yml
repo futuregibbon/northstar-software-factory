@@ -65,6 +65,7 @@ jobs:
           persist-credentials: false
 
       - name: Run Claude Code (reviewer)
+        id: reviewer
         uses: anthropics/claude-code-action@v1.0.295
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -95,6 +96,16 @@ jobs:
                Use CONCERNS or BLOCKING CONCERN only for findings worth another implementation round;
                they send the PR back to the implementer. Then short bullet findings with file:line,
                each one specific enough to act on. Do not suggest style nits.
+
+      # Keep the transcript so scripts/run-cost.py can count review cost too.
+      # A PR is reviewed several times, so the run id keeps the names unique.
+      - name: Keep the reviewer transcript
+        if: always() && steps.reviewer.outputs.execution_file != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: review-transcript-pr-${{ github.event.pull_request.number || inputs.pr_number }}-run-${{ github.run_id }}
+          path: ${{ steps.reviewer.outputs.execution_file }}
+          retention-days: 7
 
       - name: Read the verdict and decide the next step
         id: verdict
