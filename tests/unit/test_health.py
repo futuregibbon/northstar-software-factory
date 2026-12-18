@@ -48,6 +48,33 @@ def test_readiness_503_without_details(tmp_path):
     assert (response.status_code, response.json()) == (503, {"status": "unavailable"})
 
 
+def test_unauthenticated_orders_carry_request_id():
+    from uuid import UUID
+
+    class Anonymous:
+        @staticmethod
+        def resolve(_cookie):
+            return None
+
+    app = create_app()
+    app.state.authentication = Anonymous()
+    http = TestClient(app, raise_server_exceptions=False)
+    response = http.get("/orders")
+    assert response.status_code == 401
+    assert UUID(response.headers["X-Request-ID"]).version == 4
+    echoed = http.get("/orders", headers={"X-Request-ID": "abc-1"})
+    assert echoed.headers["X-Request-ID"] == "abc-1"
+
+
+def test_failure_in_auth_still_carries_request_id():
+    from uuid import UUID
+
+    # No app.state.authentication: current_session raises AttributeError.
+    response = TestClient(create_app(), raise_server_exceptions=False).get("/orders")
+    assert response.status_code == 500
+    assert UUID(response.headers["X-Request-ID"]).version == 4
+
+
 def test_not_in_schema(tmp_path):
     paths = client(tmp_path).get("/openapi.json").json()["paths"]
     assert "/healthz" not in paths and "/readyz" not in paths

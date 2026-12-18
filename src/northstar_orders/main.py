@@ -127,13 +127,12 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
         return {"status": "ready"}
 
     if database_path is None:
-        app.add_middleware(RequestIdMiddleware)
-
         @app.exception_handler(Exception)
         async def unexpected_error(request: Request, _exc: Exception):
             # Runs outside the middleware stack, so set the header here.
             return JSONResponse(status_code=500, content={"detail": "Internal server error"},
-                                headers={"X-Request-ID": request.state.request_id})
+                                headers={"X-Request-ID": getattr(request.state, "request_id", None)
+                                         or str(uuid4())})
 
         @app.middleware("http")
         async def secure_orders(request: Request, call_next):
@@ -148,6 +147,9 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
                 response = await call_next(request)
             response.headers["Cache-Control"] = "no-store"
             return response
+
+        # Added last so it is outermost and wraps secure_orders' own responses.
+        app.add_middleware(RequestIdMiddleware)
 
         @app.exception_handler(RequestValidationError)
         async def redact_validation(_request: Request, exc: RequestValidationError):
