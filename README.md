@@ -77,6 +77,9 @@ for session lifecycle, threat model and rollout boundaries.
 
 The factory workflow is governed by
 [ADR-002: Software Factory Trust Boundaries and Separation of Duties](docs/adr-002-software-factory-trust-boundaries-and-separation-of-duties.md).
+Every agent step keeps its transcript as an artifact for 7 days.
+`scripts/run-cost.py --issue N --pr M` totals turns, tokens and cost (API
+list-price equivalent) across the implementer, reviews and fix rounds.
 
 ## Automated tests
 
