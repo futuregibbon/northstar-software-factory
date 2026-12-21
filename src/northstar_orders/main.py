@@ -2,14 +2,16 @@
 
 from contextlib import asynccontextmanager
 import logging
+import re
 import sqlite3
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 
 from northstar_orders.auth import Authentication
 from northstar_orders.cursors import key_fingerprint, load_cursor_key
@@ -26,6 +28,31 @@ from northstar_orders.secured_routes import current_session, router as secured_r
 Repository = OrderRepository | PostgreSQLOrderRepository
 
 logger = logging.getLogger(__name__)
+
+REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+class RequestIdMiddleware:
+    """Echo a valid X-Request-ID, else generate a UUID4, on every response."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        supplied = next((value.decode("latin-1") for name, value in scope["headers"]
+                         if name == b"x-request-id"), "")
+        request_id = supplied if REQUEST_ID_PATTERN.fullmatch(supplied) else str(uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_with_id(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+            await send(message)
+
+        await self.app(scope, receive, send_with_id)
 
 
 def create_app(database_path: DatabasePath | None = None) -> FastAPI:
@@ -100,6 +127,13 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
         return {"status": "ready"}
 
     if database_path is None:
+        @app.exception_handler(Exception)
+        async def unexpected_error(request: Request, _exc: Exception):
+            # Runs outside the middleware stack, so set the header here.
+            return JSONResponse(status_code=500, content={"detail": "Internal server error"},
+                                headers={"X-Request-ID": getattr(request.state, "request_id", None)
+                                         or str(uuid4())})
+
         @app.middleware("http")
         async def secure_orders(request: Request, call_next):
             path = request.url.path.removeprefix(request.scope.get("root_path", ""))
@@ -113,6 +147,9 @@ def create_app(database_path: DatabasePath | None = None) -> FastAPI:
                 response = await call_next(request)
             response.headers["Cache-Control"] = "no-store"
             return response
+
+        # Added last so it is outermost and wraps secure_orders' own responses.
+        app.add_middleware(RequestIdMiddleware)
 
         @app.exception_handler(RequestValidationError)
         async def redact_validation(_request: Request, exc: RequestValidationError):
