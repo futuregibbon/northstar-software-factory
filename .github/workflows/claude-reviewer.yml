@@ -71,18 +71,21 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
           # Deterministic routing: the strong model reviews anything that can change
-          # running behaviour. Only PRs touching tests/, docs/ or Markdown alone get
-          # the cheaper model. Anything unclear (including an API error) stays on Opus.
+          # running behaviour or weaken a check. Only PRs touching docs/ or Markdown
+          # alone get the cheaper model. Anything unclear (including an API error)
+          # stays on Opus.
           model=claude-opus-5-5
           reason="default (could not list files)"
           if files=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json files --jq '.files[].path') && [ -n "$files" ]; then
-            # Risky = protected paths (always) or anything outside the low-risk set.
-            risky=$(printf '%s\n' "$files" | grep -E '^(\.github|acceptance)/' || true
-                    printf '%s\n' "$files" | grep -Ev '^(tests/|docs/)|\.md$' || true)
+            # Risky = protected paths and tests (always, even Markdown there), or
+            # anything outside docs/ and Markdown. Tests are controls: a one-line
+            # skip or a loosened assert switches a check off while CI stays green.
+            risky=$(printf '%s\n' "$files" | grep -E '^(\.github|acceptance|tests)/' || true
+                    printf '%s\n' "$files" | grep -Ev '^docs/|\.md$' || true)
             risky=$(printf '%s\n' "$risky" | sed '/^$/d' | sort -u)
             if [ -z "$risky" ]; then
               model=claude-sonnet-5-5
-              reason="low risk: only tests/, docs/ or Markdown changed"
+              reason="low risk: only docs/ or Markdown changed"
             else
               reason="higher risk: $(printf '%s\n' "$risky" | head -3 | paste -sd, -)"
             fi
