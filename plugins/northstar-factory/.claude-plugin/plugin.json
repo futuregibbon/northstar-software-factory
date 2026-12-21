@@ -1,0 +1,6 @@
+{
+  "name": "northstar-factory",
+  "version": "0.1.0",
+  "description": "Skills, hooks and agents for running an issue-to-PR software factory",
+  "author": { "name": "futuregibbon" }
+}

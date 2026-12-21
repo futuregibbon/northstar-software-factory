@@ -1,0 +1,14 @@
+{
+  "name": "northstar",
+  "owner": {
+    "name": "futuregibbon"
+  },
+  "description": "Northstar software factory tooling for Claude Code",
+  "plugins": [
+    {
+      "name": "northstar-factory",
+      "source": "./plugins/northstar-factory",
+      "description": "Skills, hooks and agents for running an issue-to-PR software factory"
+    }
+  ]
+}
