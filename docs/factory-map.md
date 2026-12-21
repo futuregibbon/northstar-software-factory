@@ -5,32 +5,67 @@ Update this page in the same PR as any change to `.github/`, `acceptance/` or `s
 
 ## The flow
 
+Each box group is one actor. The heading says what that actor is allowed to do.
+
 ```mermaid
 flowchart TD
-    H1([Human writes issue + spec]):::human --> T[Tests PR: pending acceptance tests<br/>acceptance/pending/issue_N]:::human
-    T --> L([Human adds label 'claude']):::human
-    L --> I[Implementer agent<br/>Sonnet, ephemeral runner, 30 min, 40 turns]:::agent
-    I --> V{{verify.sh before PR}}:::check
-    V --> PR[PR on branch claude/...]:::agent
-    PR --> CI{{CI: unit, PostgreSQL, frontend}}:::check
-    PR --> ACC{{Acceptance: main's tests vs PR code<br/>required + pending, skips fail}}:::check
-    CI & ACC --> GATE{Required checks green?}:::check
-    GATE -- no --> STOP1[No AI review, no model cost]:::stop
-    GATE -- yes --> RT{{Route model by changed paths}}:::check
-    RT --> R[Reviewer agent<br/>Opus or Sonnet, read-only]:::agent
-    R --> VER{{Shell reads verdict,<br/>counts rounds}}:::check
-    VER -- CONCERNS, rounds left --> F[Fix agent pushes to same PR]:::agent
-    F --> CI
-    VER -- APPROVE, or limit hit --> HM([Human reviews + merges<br/>CODEOWNERS, ruleset]):::human
-    HM --> P([Promote tests: pending -> required]):::human
+    subgraph YOU["You, the human: decide what to build, approve, merge"]
+        H1([Describe the feature<br/>and write the tests that define done])
+        H2([Say go: label the issue])
+        H3([Final review and merge<br/>only you can approve changes<br/>to tests or factory rules])
+        H4([Make the new tests permanent])
+    end
+
+    subgraph BUILD["Builder agent, Sonnet: on a throwaway machine, can push a branch and open a PR, cannot merge"]
+        B1[Write the code]
+        B2[Run the full test suite itself<br/>before asking for review]
+        B3[Open a pull request]
+    end
+
+    subgraph CHECKS["Automatic checks, no AI: read-only, same answer every time"]
+        C1{{Run the project's tests}}
+        C2{{Run the agreed tests from main<br/>the PR's own copy is ignored}}
+        C3{All passed?}
+        C4{{Pick reviewer strength<br/>by what the PR changes}}
+        C5{Problems found and<br/>fewer than 2 fix rounds used?}
+    end
+
+    subgraph REVIEW["Reviewer agent, Opus or Sonnet: can read code and comment, cannot change it"]
+        R1[Review and give a verdict]
+    end
+
+    subgraph FIX["Fixer agent, Sonnet: can push to the same PR only"]
+        F1[Address the review comments]
+    end
+
+    H1 --> H2 --> B1 --> B2 --> B3
+    B3 --> C1 & C2 --> C3
+    C3 -- no --> STOP[Stop: no AI review,<br/>no money spent]
+    C3 -- yes --> C4 --> R1 --> C5
+    C5 -- yes --> F1 --> C1
+    C5 -- no --> H3 --> H4
 
     classDef human fill:#e8f0fd,stroke:#2f6fde
     classDef agent fill:#f2eafc,stroke:#8a4bd6
     classDef check fill:#e5f5ed,stroke:#1f8a5b
     classDef stop fill:#fdf3e1,stroke:#b7791f
+    class H1,H2,H3,H4 human
+    class B1,B2,B3,R1,F1 agent
+    class C1,C2,C3,C4,C5 check
+    class STOP stop
 ```
 
-Blue boxes are human decisions, purple boxes are agents (AI judgement) and green boxes are deterministic checks (code, not a model).
+Blue is a human decision, purple is AI judgement, green is plain code that gives the same answer every time.
+
+## Who can do what
+
+| Actor | Can | Cannot | Limits |
+|---|---|---|---|
+| You | Write the tests, start work, approve changes to tests and factory rules, merge | (no limits: you are the final say) | |
+| Builder agent (Sonnet) | Read the repo, push a `claude/` branch, open a PR | Merge; get its changes to tests or factory rules through without your approval; keep anything after the run | Fresh throwaway machine per run, deleted afterwards. 30 minutes, 40 steps. GitHub access token lasts about an hour. |
+| Automatic checks | Read the code and run tests | Change anything | Run on every PR and every push to main |
+| Reviewer agent (Opus or Sonnet) | Read the code, post a review comment | Push code, merge | 15 minutes, 20 steps. Opus for anything risky, Sonnet for docs only. |
+| Fixer agent (Sonnet) | Push to the same PR | Merge, start new work | At most 2 rounds per PR, then it stops and waits for you |
 
 ## Controls
 
